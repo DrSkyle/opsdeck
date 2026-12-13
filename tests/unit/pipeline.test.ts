@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { diffPlans, evalGithubIf, evalIf, githubTriggered, globMatch, levels, missingVars, parseGithub, parseGitlab, plan, type RunCtx } from "../../src/modules/pipeline";
+import { blockOf, comparePlans, diffPlans, evalGithubIf, evalIf, githubTriggered, globMatch, levels, missingVars, parseGithub, parseGitlab, plan, type RunCtx } from "../../src/modules/pipeline";
 
 const ctx = (p: Partial<RunCtx> = {}): RunCtx => ({ event: "push", branch: "main", defaultBranch: "main", ...p });
 const status = (p: ReturnType<typeof plan>) => Object.fromEntries(p.map((x) => [x.job.name, x.status]));
@@ -101,6 +101,61 @@ downstream:
   });
 });
 
+describe("GitLab: a job that lives in extends", () => {
+  const files = {
+    ".gitlab-ci.yml": `
+stages: [ota]
+ota::neo:
+  extends: ".ota_neo_matrix"
+  parallel:
+    matrix:
+      - OTA: [a, b]
+        NEO: [1, 2, 3]
+`,
+  };
+
+  it("is shown when its template is outside the read files, and the condition is honestly unknown", () => {
+    const p = parseGitlab(files);
+    expect(p.jobs).toHaveLength(1);
+    expect(p.jobs[0]).toMatchObject({
+      name: "ota::neo",
+      stage: "test",
+      extendsFrom: [".ota_neo_matrix"],
+      missingExtends: [".ota_neo_matrix"],
+      ownRules: false,
+      parallel: 6,
+      file: ".gitlab-ci.yml",
+    });
+    const [planned] = plan(p, ctx());
+    expect(planned.status).toBe("unknown");
+    expect(planned.reason).toContain("extends .ota_neo_matrix");
+  });
+
+  it("is a job when the local template has only a matrix and no script", () => {
+    const p = parseGitlab({ ".gitlab-ci.yml": `
+.ota_neo_matrix:
+  parallel:
+    matrix:
+      - OTA: [a, b]
+ota::neo:
+  extends: ".ota_neo_matrix"
+` });
+    expect(p.jobs.map((j) => [j.name, j.parallel, j.missingExtends])).toEqual([["ota::neo", 2, undefined]]);
+  });
+
+  it("its own rules decide even when the template is missing", () => {
+    const p = parseGitlab({ ".gitlab-ci.yml": `
+ota::neo:
+  extends: ".ota_neo_matrix"
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+  script: [make neo]
+` });
+    expect(status(plan(p, ctx({ branch: "main" })))).toEqual({ "ota::neo": "run" });
+    expect(status(plan(p, ctx({ branch: "dev" })))).toEqual({ "ota::neo": "skip" });
+  });
+});
+
 describe("rules: what runs on which branch", () => {
   const p = parseGitlab({ ".gitlab-ci.yml": `
 stages: [test, deploy]
@@ -192,6 +247,19 @@ branch-only:
     expect(status(plan(p, ctx({ event: "merge_request", branch: "feature/x" })))["branch-only"]).toBe("skip");
   });
 
+  it("a merge request: the target branch is part of the condition", () => {
+    const p = parseGitlab({ ".gitlab-ci.yml": `
+to-master:
+  script: [x]
+  rules:
+    - if: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "master"
+` });
+    expect(status(plan(p, ctx({ event: "merge_request", branch: "feature/x", targetBranch: "master" })))).toEqual({ "to-master": "run" });
+    expect(status(plan(p, ctx({ event: "merge_request", branch: "feature/x", targetBranch: "main" })))).toEqual({ "to-master": "skip" });
+    // without a choice the target is the default branch
+    expect(status(plan(p, ctx({ event: "merge_request", branch: "feature/x", defaultBranch: "master" })))).toEqual({ "to-master": "run" });
+  });
+
   it("an unknown variable or an unsupported form says «unknown», not a guess", () => {
     expect(evalIf('$SECRET_FLAG == "yes"', vars)).toBe(false); // a variable that is not set is an empty string
     expect(evalIf("$SECRET_FLAG", vars)).toBe("unknown");
@@ -263,6 +331,13 @@ jobs:
     expect(githubTriggered(only.workflow, ctx()).ok).toBe("unknown");
   });
 
+  it("pull_request.branches filters the target branch, not the source one", () => {
+    const pr = parseGithub("w.yml", "on:\n  pull_request:\n    branches: [main]\njobs:\n  a: { runs-on: x, steps: [] }\n");
+    expect(status(plan(pr, ctx({ event: "merge_request", branch: "feature/x", targetBranch: "main" })))).toEqual({ a: "run" });
+    expect(status(plan(pr, ctx({ event: "merge_request", branch: "feature/x", targetBranch: "release" })))).toEqual({ a: "skip" });
+    expect(evalGithubIf("${{ github.base_ref == 'release' }}", ctx({ event: "merge_request", targetBranch: "release" }))).toBe(true);
+  });
+
   it("if: contains / == over github.*", () => {
     const c = ctx({ event: "merge_request", branch: "feature/x" });
     expect(evalGithubIf("${{ github.event_name == 'pull_request' }}", c)).toBe(true);
@@ -295,6 +370,92 @@ nightly:
   });
 });
 
+describe("the source block and the effective config", () => {
+  const text = `stages: [build, test]
+.base:
+  image: alpine:3.20
+"build job":
+  extends: .base
+  script:
+    - make
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+
+unit:
+  script: [make test]
+`;
+  const p = parseGitlab({ ".gitlab-ci.yml": text });
+  const build = p.jobs.find((j) => j.name === "build job")!;
+
+  it("selects the whole declared block, so «Изменить» highlights the job, not one line", () => {
+    expect([build.line, build.endLine]).toEqual([4, 9]);
+    expect(build.raw).toContain("extends: .base");
+    expect(build.raw).toContain('if: $CI_COMMIT_BRANCH == "main"');
+    expect(build.raw).not.toContain("unit:");
+  });
+
+  it("keeps the merged configuration for the YAML preview", () => {
+    expect(build.config).toMatchObject({ image: "alpine:3.20", script: ["make"] });
+    expect(build.config.extends).toBeUndefined();
+  });
+
+  it("a block goes up to the next key of the same indent; quoted names work", () => {
+    expect(blockOf(text, "build job")).toEqual({ line: 4, endLine: 9 });
+    expect(blockOf(text, "unit")).toEqual({ line: 11, endLine: 12 });
+    expect(blockOf(text, "missing")).toBeNull();
+  });
+
+  it("GitHub jobs are found under jobs:, among the steps of a neighbour", () => {
+    const wf = `name: ci
+on: push
+jobs:
+  first:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo one
+  second:
+    needs: first
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo two
+`;
+    const g = parseGithub(".github/workflows/ci.yml", wf);
+    const second = g.jobs.find((j) => j.name === "second")!;
+    expect([second.line, second.endLine]).toEqual([8, 12]);
+    expect(second.raw).toContain("echo two");
+    expect(second.config).toMatchObject({ needs: "first" });
+  });
+
+  it("default: is part of the effective config, but a job's own keyword wins", () => {
+    const d = parseGitlab({ ".gitlab-ci.yml": `default:
+  image: alpine:3.20
+  retry: 2
+.base:
+  image: debian:12
+job:
+  extends: .base
+  script: [make]
+plain:
+  script: [make]
+` });
+    expect(d.jobs.find((j) => j.name === "job")!.config).toMatchObject({ image: "debian:12", retry: 2 });
+    expect(d.jobs.find((j) => j.name === "plain")!.config).toMatchObject({ image: "alpine:3.20", retry: 2 });
+  });
+});
+
+describe("parallel:matrix in the detail panel", () => {
+  it("keeps the axes and their size", () => {
+    const p = parseGitlab({ ".gitlab-ci.yml": `ota::neo:
+  extends: .ota_neo_matrix
+  parallel:
+    matrix:
+      - OTA: [a, b]
+        NEO: [1, 2, 3]
+` });
+    expect(p.jobs[0].matrix).toEqual([{ axes: { OTA: ["a", "b"], NEO: ["1", "2", "3"] }, count: 6 }]);
+  });
+});
+
 describe("comparing two contexts", () => {
   it("shows which jobs appear or disappear on another branch", () => {
     const p = parseGitlab({ ".gitlab-ci.yml": `
@@ -307,5 +468,12 @@ deploy:
 ` });
     const d = diffPlans(plan(p, ctx({ branch: "main" })), plan(p, ctx({ branch: "feature/x" })));
     expect(d).toEqual([{ name: "deploy", from: "run", to: "skip" }]);
+  });
+
+  it("two branches: a job that only one of them has is a difference too", () => {
+    const a = parseGitlab({ ".gitlab-ci.yml": "a:\n  script: [x]\n" });
+    const b = parseGitlab({ ".gitlab-ci.yml": "a:\n  script: [x]\nrelease:\n  script: [y]\n" });
+    expect(comparePlans(plan(a, ctx()), plan(b, ctx()))).toEqual([{ name: "release", from: undefined, to: "run" }]);
+    expect(comparePlans(plan(b, ctx()), plan(a, ctx()))).toEqual([{ name: "release", from: "run", to: undefined }]);
   });
 });
