@@ -965,12 +965,19 @@ export function mountTerminal(root: HTMLElement) {
   }
 
   let sysBusy = false;
-  let lastRemoteKey = "";
+  // a remote probe starts an ssh command over the shared connection, so it runs every 10 s rather
+  // than every 2.5 s like the local read; another host (or coming back from a local tab) is probed
+  // at once, so the bar never shows the wrong machine for long
+  const REMOTE_EVERY = 10_000;
+  let remoteProbe = { key: "", at: 0 };
+  let shownKey = "";
   async function updateSysbar() {
     if (sysBusy || root.hidden || document.hidden) return;
-    sysBusy = true;
     const target = sshTarget(activePane());
     const key = target?.join(" ") ?? "";
+    if (target && key === remoteProbe.key && key === shownKey && Date.now() - remoteProbe.at < REMOTE_EVERY) return;
+    sysBusy = true;
+    if (target) remoteProbe = { key, at: Date.now() };
     try {
       const s = target ? await invoke<Stats>("sys_remote", { args: target }) : await invoke<Stats>("sys_local");
       const mem = s.mem_total ? (100 * s.mem_used) / s.mem_total : 0;
@@ -984,11 +991,11 @@ export function mountTerminal(root: HTMLElement) {
         ${s.swap_used > 0 ? `<span class="${lvl(s.swap_total ? (100 * s.swap_used) / s.swap_total : 0)}">swap <b>${gb(s.swap_used)}</b></span>` : ""}
         ${s.disk_total ? `<span class="${lvl(disk)}">${esc(s.disk_mount || "/")} <b>${gb(s.disk_used)}</b> / ${gb(s.disk_total)} <span class="muted">${disk.toFixed(0)}%</span></span>` : ""}
         <span class="muted">up ${upt(s.uptime)}</span>`;
-      lastRemoteKey = key;
+      shownKey = key;
     } catch (e) {
       if (target) {
         sysbar.innerHTML = `<span class="sb-host remote">🌐 ${esc(target[target.length - 1])}</span><span class="muted">${esc(String(e))}</span>`;
-        lastRemoteKey = key;
+        shownKey = key;
       }
     } finally {
       sysBusy = false;

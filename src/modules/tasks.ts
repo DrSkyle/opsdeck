@@ -372,8 +372,15 @@ export function mountTasks(root: HTMLElement) {
   window.addEventListener("tasks-changed", load);
   window.addEventListener("settings-changed", load);
   window.addEventListener("view-shown", (e) => { if ((e as CustomEvent).detail === "tasks") load(); });
-  // the badge stays fresh even when the view is closed
-  setInterval(() => { if (!root.hidden) load(); else invoke<Task[]>("tasks_list").then((t) => { tasks = t; badge(); }).catch(() => {}); }, 60_000);
+  // the badge stays fresh even when the view is closed, but a note scan every minute in the
+  // background is wasted work: while the section is closed, look only every fifth minute
+  let idleTicks = 0;
+  setInterval(() => {
+    if (!root.hidden) { idleTicks = 0; load(); return; }
+    if (++idleTicks < 5) return;
+    idleTicks = 0;
+    invoke<Task[]>("tasks_list").then((t) => { tasks = t; badge(); }).catch(() => {});
+  }, 60_000);
   registerProvider(() => [
     { group: "Задачи", title: "Новая задача", run: () => { window.dispatchEvent(new CustomEvent("show-view", { detail: "tasks" })); addTask(); } },
     { group: "Задачи", title: "Календарь задач", run: () => { window.dispatchEvent(new CustomEvent("show-view", { detail: "tasks" })); cal.hidden = false; drawCal(); } },
