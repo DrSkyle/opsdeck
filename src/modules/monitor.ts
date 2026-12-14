@@ -151,13 +151,40 @@ export function mountMonitor(root: HTMLElement) {
     const st = state.get(t.key) ?? {};
     if (st.busy) return;
     state.set(t.key, { ...st, busy: true });
+    queueCard(t);
     try {
       const stats = await invoke<Stats>("mon_probe", { target: t.key });
       state.set(t.key, { stats, at: Date.now() });
     } catch (e) {
       state.set(t.key, { error: String(e), at: Date.now() });
     }
-    if (!root.hidden) draw();
+    queueCard(t);
+  }
+
+  // Один ответ — одна карточка: раньше каждый probe перестраивал всю доску, и за цикл
+  // с N хостами это было N полных innerHTML. Карточки копятся и обновляются одним кадром.
+  let cardFrame = 0;
+  const dirtyCards = new Set<string>();
+  function queueCard(t: Target) {
+    dirtyCards.add(t.key);
+    if (cardFrame) return;
+    cardFrame = requestAnimationFrame(() => {
+      cardFrame = 0;
+      const keys = [...dirtyCards];
+      dirtyCards.clear();
+      if (root.hidden) return;
+      const visible = shown();
+      let structureChanged = false;
+      for (const key of keys) {
+        const el = board.querySelector<HTMLElement>(`.mon-card[data-k="${CSS.escape(key)}"]`);
+        const target = visible.find((x) => x.key === key);
+        if (!target) continue;
+        // no card means the group is folded now: its summary (tally) needs the full pass
+        if (!el) { structureChanged = true; continue; }
+        el.outerHTML = card(target);
+      }
+      if (structureChanged) draw();
+    });
   }
 
   /** All hosts, a few at a time. */

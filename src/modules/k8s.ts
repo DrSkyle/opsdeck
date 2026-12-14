@@ -14,6 +14,7 @@ import { bucketTitle, buckets, parseLogLine, type Bucket, type Level } from "./l
 import { registerProvider } from "./palette";
 import { matches, parseSelector, type Term } from "./labelsel";
 import { collectLabels, findLabels, pickedValues, toggleLabel, type LabelGroup } from "./labelpick";
+import { RowsCache } from "./k8s-rows";
 import type { OpenTerminalDetail } from "./terminal";
 
 type CtxInfo = {
@@ -479,12 +480,18 @@ export function mountK8s(root: HTMLElement) {
   let kind = KINDS.find((k) => k.id === store.get("kind")) ?? PODS;
   let items: Obj[] = [];
   let nodeLabels = new Map<string, Record<string, string>>();
+  // Versions of the inputs that are not part of the filter text: node labels and live metrics
+  // change behind the same `items` array and must invalidate the filtered/sorted rows.
+  let labelsSeq = 0;
+  let metricsSeq = 0;
+  const rowCache = new RowsCache<Obj>();
   async function loadNodeLabels(seq: number, force = false) {
     if (kind.id !== "pods" || !ctx || (!force && !nfilterIn.value.trim())) return;
     try {
       const nodes = await invoke<Obj[]>("k8s_list", { ctx: ref(), kind: "nodes", namespace: null });
       if (seq !== loadSeq || kind.id !== "pods") return;
       nodeLabels = new Map(nodes.map((n) => [n.metadata.name, n.metadata.labels ?? {}]));
+      labelsSeq++;
       render();
     } catch {
       // Listing pods may be allowed even when listing nodes is forbidden.
@@ -964,6 +971,7 @@ export function mountK8s(root: HTMLElement) {
     if (kind.source || !autoCb.checked) return refresh();
     const id = `w${++loadSeq}`;
     nodeLabels = new Map();
+    labelsSeq++;
     void loadNodeLabels(loadSeq);
     watchId = id;
     root.classList.add("loading");
@@ -1016,6 +1024,7 @@ export function mountK8s(root: HTMLElement) {
     loading = true;
     const seq = ++loadSeq;
     nodeLabels = new Map();
+    labelsSeq++;
     void loadNodeLabels(seq);
     root.classList.add("loading");
     try {
@@ -1127,6 +1136,7 @@ export function mountK8s(root: HTMLElement) {
   async function loadMetrics() {
     if (!ctx || root.hidden || !["pods", "nodes"].includes(kind.id)) return;
     const key = `${ctxKey(ctx)}|${kind.id}|${currentNs()}`;
+    const wasOk = metricsOk;
     try {
       const list = await invoke<Usage[]>("k8s_metrics", { ctx: ref(), kind: kind.id, namespace: currentNs() || null });
       if (key !== `${ctx && ctxKey(ctx)}|${kind.id}|${currentNs()}`) return;
@@ -1146,6 +1156,8 @@ export function mountK8s(root: HTMLElement) {
     } catch {
       metricsOk = false; // no metrics-server or no RBAC: just no columns
     }
+    // only live numbers (or losing the columns) change the rows; a failed poll changes nothing
+    if (metricsOk || wasOk) metricsSeq++;
     queueRender();
   }
   const metricCols = (): Col[] => {
@@ -1251,16 +1263,26 @@ export function mountK8s(root: HTMLElement) {
       nfilterIn.setAttribute("aria-invalid", "true");
       nfilterIn.dataset.err = (e as Error).message;
     }
-    const rows = items.filter((o) => !sel.length || matches(sel, o.metadata?.labels))
-      .filter((o) => !nodeSel.length || kind.id !== "pods" && kind.id !== "nodes"
-        || kind.id === "nodes" && matches(nodeSel, o.metadata?.labels)
-        || kind.id === "pods" && !!nodeLabels.get(o.spec?.nodeName) && matches(nodeSel, nodeLabels.get(o.spec.nodeName)))
-      .filter((o) => !q || cols.some((c) => String(c.v(o)).toLowerCase().includes(q)));
-    const sc = cols[sortCol];
-    const sv = (o: Obj) => (sc.sort ?? sc.v)(o);
-    rows.sort((a, b) => {
-      const x = sv(a), y = sv(b);
-      return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true })) * sortDir;
+    // всё, от чего зависят строки: сами объекты (ссылка на массив), фильтры, сортировка,
+    // метки нод и живые метрики. Пока ничего не изменилось, фильтровать и сортировать незачем.
+    const rowsKey = [
+      labelsSeq, metricsSeq, kind.id, kind.source ?? "", ctx ? ctxKey(ctx) : "", currentNs(),
+      filterIn.value, lfilterIn.value, nfilterIn.value, sortCol, sortDir,
+      cols.map((c) => c.h).join("|"),
+    ].join("\u0000");
+    const rows = rowCache.get(items, rowsKey, () => {
+      const out = items.filter((o) => !sel.length || matches(sel, o.metadata?.labels))
+        .filter((o) => !nodeSel.length || kind.id !== "pods" && kind.id !== "nodes"
+          || kind.id === "nodes" && matches(nodeSel, o.metadata?.labels)
+          || kind.id === "pods" && !!nodeLabels.get(o.spec?.nodeName) && matches(nodeSel, nodeLabels.get(o.spec.nodeName)))
+        .filter((o) => !q || cols.some((c) => String(c.v(o)).toLowerCase().includes(q)));
+      const sc = cols[sortCol];
+      const sv = (o: Obj) => (sc.sort ?? sc.v)(o);
+      out.sort((a, b) => {
+        const x = sv(a), y = sv(b);
+        return (typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true })) * sortDir;
+      });
+      return out;
     });
     if (rowOffset >= rows.length) rowOffset = Math.max(0, Math.ceil(rows.length / PAGE_SIZE) - 1) * PAGE_SIZE;
     const visibleRows = rows.slice(rowOffset, rowOffset + PAGE_SIZE).map((o) => ({ o, cells: cols.map((c) => String(c.v(o))) }));
@@ -1382,8 +1404,12 @@ export function mountK8s(root: HTMLElement) {
     const el = e.target as HTMLElement;
     if (el.classList.contains("pick-all")) {
       // the header tick covers what is on screen now, not everything loaded
+      const tick = (el as HTMLInputElement).checked;
+      // a filter typed a moment ago is still waiting for its pause: apply it before choosing rows,
+      // otherwise «выбрать показанные» would grab the rows the filter is about to hide
+      if (filterTimer) { clearTimeout(filterTimer); filterTimer = 0; render(); }
       const keys = [...tbody.querySelectorAll<HTMLElement>("tr[data-key]")].map((r) => r.dataset.key!);
-      if ((el as HTMLInputElement).checked) keys.forEach((k) => picked.add(k)); else keys.forEach((k) => picked.delete(k));
+      if (tick) keys.forEach((k) => picked.add(k)); else keys.forEach((k) => picked.delete(k));
       render();
       return;
     }
@@ -1495,11 +1521,19 @@ export function mountK8s(root: HTMLElement) {
     }
   });
 
-  filterIn.oninput = () => { resetRowLimit(); render(); };
-  lfilterIn.oninput = () => { resetRowLimit(); render(); };
-  nfilterIn.oninput = () => { resetRowLimit(); if (kind.id === "pods" && nfilterIn.value.trim() && !nodeLabels.size) void loadNodeLabels(loadSeq); render(); };
-  lfilterIn.onblur = () => { if (lfilterIn.classList.contains("bad")) toast(t(lfilterIn.dataset.err ?? ""), "err"); };
-  nfilterIn.onblur = () => { if (nfilterIn.classList.contains("bad")) toast(t(nfilterIn.dataset.err ?? ""), "err"); };
+  // На 20 тыс. объектов фильтр и сортировка заметны: не перестраиваем таблицу на каждую букву,
+  // ждём паузы в наборе (как поиск видов). По blur — сразу, чтобы ошибка селектора была видна.
+  let filterTimer = 0;
+  const renderSoon = () => {
+    clearTimeout(filterTimer);
+    filterTimer = window.setTimeout(() => { filterTimer = 0; render(); }, 150);
+  };
+  const renderNow = () => { clearTimeout(filterTimer); filterTimer = 0; render(); };
+  filterIn.oninput = () => { resetRowLimit(); renderSoon(); };
+  lfilterIn.oninput = () => { resetRowLimit(); renderSoon(); };
+  nfilterIn.oninput = () => { resetRowLimit(); if (kind.id === "pods" && nfilterIn.value.trim() && !nodeLabels.size) void loadNodeLabels(loadSeq); renderSoon(); };
+  lfilterIn.onblur = () => { renderNow(); if (lfilterIn.classList.contains("bad")) toast(t(lfilterIn.dataset.err ?? ""), "err"); };
+  nfilterIn.onblur = () => { renderNow(); if (nfilterIn.classList.contains("bad")) toast(t(nfilterIn.dataset.err ?? ""), "err"); };
 
   // ----- drawer -----
 
