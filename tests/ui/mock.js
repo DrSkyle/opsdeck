@@ -8,6 +8,7 @@
 //                               app picks the language itself, demo texts follow navigator.language
 //   window.__DEMO_WIN         — метка окна: "main" (по умолчанию) или "pop-<раздел>"
 //   window.__DEMO_PROFILE     — окружение окна, как его отдаёт profile.rs ({ id, name, color, several, picker, notice })
+//   window.__DEMO_AI_DELAY    — задержка первого куска ответа локального ИИ, мс (по умолчанию 30)
 (() => {
   const AUTO = window.__DEMO_LANG === "auto";
   const LANG = AUTO ? (/^ru|^be|^uk|^kk/i.test(navigator.language) ? "ru" : "en") : window.__DEMO_LANG || "ru";
@@ -506,7 +507,7 @@ release:
           if (i < pieces.length) { emit(`ai-chat-${args.id}`, { text: pieces[i++] }); setTimeout(tick, 15); }
           else emit(`ai-chat-done-${args.id}`, { error: q.includes("ошибка") ? L("локальный ИИ не установлен — ⚙ Настройки → Локальный ИИ", "the local AI is not installed") : null, elapsed_ms: 900 });
         };
-        setTimeout(tick, 30);
+        setTimeout(tick, Number(window.__DEMO_AI_DELAY ?? 30));
         return null;
       }
       if (cmd === "k8s_names") return [];

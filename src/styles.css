@@ -1517,6 +1517,47 @@ body.popout .popout-btn { display: none; }
 .ai-msg.assistant { background: var(--panel); border: 1px solid var(--border); }
 .ai-msg.pending { opacity: .7; }
 .ai-msg.error { border-color: var(--danger); }
+/* Пиксельная ракета, пока локальный ИИ думает: только transform/opacity, без canvas и таймеров.
+   В скрытой панели и в неактивной вкладке чата анимация стоит на паузе. */
+.ai-rocket { display: flex; align-items: center; gap: 10px; min-height: 34px; }
+.ai-rocket-track { position: relative; flex: none; width: 140px; height: 32px; overflow: hidden; border-radius: 4px;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 8%, transparent)); }
+.ai-rocket-ship { position: absolute; left: 0; top: 0; width: 32px; height: 32px; animation: ai-rocket-fly 1.8s steps(18, end) infinite; }
+.ai-rocket-ship .rn, .ai-rocket-ship .rf { fill: var(--accent); }
+.ai-rocket-ship .rb { fill: var(--text); }
+.ai-rocket-ship .rw { fill: var(--bg); }
+.ai-rocket-ship .rs { fill: var(--warning); }
+.ai-rocket-ship .rf1 { fill: var(--warning); }
+.ai-rocket-ship .rf2 { fill: var(--danger); }
+.ai-rocket-flame { transform-origin: 8px 9px; animation: ai-flame .28s steps(2, jump-none) infinite; }
+.ai-rocket-text { font-size: 12px; }
+@keyframes ai-rocket-fly {
+  0% { transform: translate(-32px, 2px); }
+  25% { transform: translate(12px, -1px); }
+  50% { transform: translate(56px, 1px); }
+  75% { transform: translate(100px, -2px); }
+  100% { transform: translate(144px, 1px); }
+}
+@keyframes ai-flame {
+  0%, 100% { transform: scaleY(1); opacity: 1; }
+  50% { transform: scaleY(.55); opacity: .75; }
+}
+.ai-boom { display: flex; align-items: center; min-height: 34px; transform-origin: 20px 20px; animation: ai-boom .28s steps(4, end) forwards; }
+.ai-boom .bx { fill: var(--warning); }
+.ai-boom .bo { fill: var(--accent); }
+.ai-boom .bc { fill: var(--text); }
+@keyframes ai-boom {
+  0% { transform: scale(.45); opacity: 1; }
+  70% { transform: scale(1.1); opacity: 1; }
+  100% { transform: scale(1.25); opacity: 0; }
+}
+.ai-panel[hidden] .ai-rocket-ship, .ai-panel[hidden] .ai-rocket-flame,
+.ai-chat-log[hidden] .ai-rocket-ship, .ai-chat-log[hidden] .ai-rocket-flame { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .ai-rocket-ship { animation: none; transform: translate(56px, 0); }
+  .ai-rocket-flame { animation: none; }
+  .ai-boom { animation-duration: .01s; }
+}
 .ai-text + .ai-text, .ai-text + .ai-code, .ai-code + .ai-text { margin-top: 6px; }
 .ai-text code { font-family: var(--mono, monospace); font-size: 12px; background: var(--panel-2); padding: 0 4px; border-radius: 3px; }
 .ai-code { border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }

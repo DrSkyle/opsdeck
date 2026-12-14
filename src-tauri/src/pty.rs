@@ -46,6 +46,11 @@ const MAX_UNACKED: usize = 1024 * 1024;
 /// A disposed tab stops acknowledging; continuing at a slow pace beats hanging the shell forever.
 /// The budget still holds, so a broken consumer cannot grow memory without bound.
 const ACK_TIMEOUT: Duration = Duration::from_secs(5);
+/// Small reads are joined into one event: a command like `yes` otherwise turns every 16 KB read
+/// into a separate base64 string and IPC message. The pause is short enough that typing still
+/// echoes immediately, and the reader's byte budget keeps the queue bounded meanwhile.
+const OUTPUT_BATCH_BYTES: usize = 32 * 1024;
+const OUTPUT_BATCH_DELAY: Duration = Duration::from_millis(12);
 
 struct OutputFlow {
     state: Mutex<FlowState>,
@@ -130,6 +135,38 @@ fn pump_output<R: Read>(mut reader: R, flow: &OutputFlow, mut on_chunk: impl FnM
         }
     }
     flow.close();
+}
+
+/// Joins consecutive reads into one event. With an empty batch it blocks, so an idle terminal does
+/// not wake up every few milliseconds; once the first read arrives, it waits a little for company.
+fn emit_chunks(rx: mpsc::Receiver<Vec<u8>>, mut emit: impl FnMut(&[u8])) {
+    let mut batch: Vec<u8> = Vec::with_capacity(OUTPUT_BATCH_BYTES);
+    loop {
+        let next = if batch.is_empty() {
+            rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+        } else {
+            rx.recv_timeout(OUTPUT_BATCH_DELAY)
+        };
+        match next {
+            Ok(chunk) => {
+                batch.extend_from_slice(&chunk);
+                if batch.len() >= OUTPUT_BATCH_BYTES {
+                    emit(&batch);
+                    batch.clear();
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                emit(&batch);
+                batch.clear();
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                if !batch.is_empty() {
+                    emit(&batch);
+                }
+                return;
+            }
+        }
+    }
 }
 
 /// Session log shared with the reader thread; `None` while not recording.
@@ -317,13 +354,25 @@ pub fn pty_spawn(app: AppHandle, window: tauri::WebviewWindow, state: State<PtyS
     // immediately, and an ack that arrives before insertion would be lost.
     std::thread::spawn(move || {
         let flow = reader_output;
+        let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        let emitter = {
+            let (app, id) = (app.clone(), id.clone());
+            std::thread::spawn(move || {
+                emit_chunks(rx, |bytes| {
+                    // base64 keeps multi-byte UTF-8 sequences split across reads intact
+                    let _ = app.emit(&format!("pty-data-{id}"), STANDARD.encode(bytes));
+                });
+            })
+        };
         pump_output(reader, &flow, |bytes| {
-            // base64 keeps multi-byte UTF-8 sequences split across reads intact
-            let _ = app.emit(&format!("pty-data-{id}"), STANDARD.encode(bytes));
             if let Some(r) = rec.lock().unwrap().as_mut() {
                 r.write(bytes);
             }
+            let _ = tx.send(bytes.to_vec());
         });
+        drop(tx);
+        // the last batch goes out before pty-exit, so the tail of the output is not lost
+        let _ = emitter.join();
         finish();
     });
 
@@ -858,5 +907,41 @@ mod tests {
             wslenv(Some("KUBECONFIG/up"), &["TERM", "KUBECONFIG/l"]),
             "KUBECONFIG/up:TERM"
         );
+    }
+
+    // The regression: every 16 KB read was its own base64 event; small reads must share one event.
+    #[test]
+    fn small_output_reads_share_one_event() {
+        let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        for piece in ["one", " ", "two"] {
+            tx.send(piece.as_bytes().to_vec()).unwrap();
+        }
+        drop(tx);
+        let mut got: Vec<Vec<u8>> = Vec::new();
+        emit_chunks(rx, |bytes| got.push(bytes.to_vec()));
+        assert_eq!(got, [b"one two".to_vec()]);
+    }
+
+    #[test]
+    fn a_full_batch_is_emitted_before_the_tail() {
+        let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        let half = vec![b'x'; OUTPUT_BATCH_BYTES / 2];
+        tx.send(half.clone()).unwrap();
+        tx.send(half.clone()).unwrap();
+        tx.send(half).unwrap();
+        drop(tx);
+        let mut sizes: Vec<usize> = Vec::new();
+        emit_chunks(rx, |bytes| sizes.push(bytes.len()));
+        assert_eq!(sizes, [OUTPUT_BATCH_BYTES, OUTPUT_BATCH_BYTES / 2]);
+    }
+
+    #[test]
+    fn the_last_batch_is_flushed_when_the_reader_ends() {
+        let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        tx.send(b"bye".to_vec()).unwrap();
+        drop(tx);
+        let mut got: Vec<Vec<u8>> = Vec::new();
+        emit_chunks(rx, |bytes| got.push(bytes.to_vec()));
+        assert_eq!(got, [b"bye".to_vec()]);
     }
 }

@@ -181,6 +181,35 @@ pub fn sse_deltas(buf: &mut String, chunk: &str) -> (Vec<String>, bool) {
     (out, done)
 }
 
+/// Дельты приходят на каждый токен: одно событие на токен — это сотни IPC-сообщений в секунду.
+/// Копим их и отдаём пачками по 40 мс или 256 символов, что наступит раньше.
+const DELTA_BATCH_CHARS: usize = 256;
+const DELTA_BATCH_DELAY: Duration = Duration::from_millis(40);
+
+#[derive(Default)]
+struct DeltaBatch {
+    text: String,
+}
+
+impl DeltaBatch {
+    fn is_empty(&self) -> bool {
+        self.text.is_empty()
+    }
+    fn push(&mut self, text: &str) {
+        self.text.push_str(text);
+    }
+    fn is_full(&self) -> bool {
+        self.text.len() >= DELTA_BATCH_CHARS
+    }
+    fn take(&mut self) -> Option<String> {
+        if self.text.is_empty() {
+            None
+        } else {
+            Some(std::mem::take(&mut self.text))
+        }
+    }
+}
+
 // аргументы приходят из интерфейса по именам (invoke("ai_chat", {…})): склеивать их в структуру —
 // значит менять вызовы и формат ради счётчика clippy
 #[allow(clippy::too_many_arguments)]
@@ -253,23 +282,46 @@ pub async fn ai_chat(
                 return Err(format!("HTTP {code}: {}", text.chars().take(300).collect::<String>()));
             }
             let mut buf = String::new();
+            let mut batch = DeltaBatch::default();
+            let mut touched = Instant::now();
+            let flush = |batch: &mut DeltaBatch| {
+                if let Some(text) = batch.take() {
+                    let _ = app.emit(&ev, Delta { text });
+                }
+            };
             loop {
-                let chunk = tokio::select! {
-                    c = resp.chunk() => c.map_err(|e| e.to_string())?,
-                    _ = &mut rx => return Ok(()), // stopped by the user
+                let chunk = if batch.is_empty() {
+                    tokio::select! {
+                        c = resp.chunk() => c.map_err(|e| e.to_string())?,
+                        _ = &mut rx => return Ok(()), // stopped by the user
+                    }
+                } else {
+                    tokio::select! {
+                        c = tokio::time::timeout(DELTA_BATCH_DELAY, resp.chunk()) => match c {
+                            Ok(c) => c.map_err(|e| e.to_string())?,
+                            Err(_) => { flush(&mut batch); continue; }
+                        },
+                        _ = &mut rx => { flush(&mut batch); return Ok(()); }
+                    }
                 };
                 let Some(chunk) = chunk else { break };
                 let (deltas, done) = sse_deltas(&mut buf, &String::from_utf8_lossy(&chunk));
-                for text in deltas {
-                    let _ = app.emit(&ev, Delta { text });
+                for text in &deltas {
+                    batch.push(text);
                 }
-                if local {
+                // keep the built-in engine alive without touching its state on every token
+                if local && touched.elapsed() >= Duration::from_secs(1) {
                     ai::touch(&app);
+                    touched = Instant::now();
+                }
+                if batch.is_full() {
+                    flush(&mut batch);
                 }
                 if done {
                     break;
                 }
             }
+            flush(&mut batch);
             Ok(())
         }
         .await;
@@ -570,5 +622,27 @@ mod tests {
         assert!(sys.contains("nginx + certbot\nконфиги в /etc/nginx/sites"), "у одного сервера заметка — как написана: {sys}");
         let other = &build_messages(&[m("user", "q")], None, None, "linux", &kn, Some("db-1"))[0].content;
         assert!(!other.contains("Что известно о сервере"));
+    }
+
+    // The regression: a delta per token meant one IPC event per token; pieces must be joined.
+    #[test]
+    fn streamed_deltas_are_joined_in_order() {
+        let mut batch = DeltaBatch::default();
+        for piece in ["kub", "ectl", " get", " pods"] {
+            batch.push(piece);
+        }
+        assert_eq!(batch.take().as_deref(), Some("kubectl get pods"));
+        assert!(batch.is_empty());
+        assert_eq!(batch.take(), None, "nothing to send twice");
+    }
+
+    #[test]
+    fn a_batch_is_flushed_once_it_is_large_enough() {
+        let mut batch = DeltaBatch::default();
+        batch.push(&"x".repeat(DELTA_BATCH_CHARS - 1));
+        assert!(!batch.is_full(), "the last character may still be a partial token");
+        batch.push("x");
+        assert!(batch.is_full());
+        assert_eq!(batch.take().map(|s| s.len()), Some(DELTA_BATCH_CHARS));
     }
 }
