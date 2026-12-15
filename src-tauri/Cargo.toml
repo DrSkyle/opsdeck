@@ -34,12 +34,14 @@ tauri-plugin-updater = "2"
 tauri-plugin-dialog = "2"
 sysinfo = "0.37"
 netstat2 = "0.11"
-strip-ansi-escapes = "0.2"
 tauri-plugin-log = "2"
 log = "0.4"
 dirs = "6"
 # already in the tree (jsonpath-rust); used directly for the project-wide search in the IDE
 regex = "1"
+# terminal parser for the session log: its state must survive a read boundary, otherwise a split
+# escape sequence lands in the log as garbage
+vte = { version = "0.14", default-features = false }
 keepass = "0.15"
 # Passbolt: OpenPGP (rPGP, pure Rust, no system GnuPG) and the RNG version it takes
 pgp = "0.21"

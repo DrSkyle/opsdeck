@@ -4954,7 +4954,6 @@ dependencies = [
  "serde_yaml_ng",
  "sha1 0.10.7",
  "sha2 0.10.9",
- "strip-ansi-escapes",
  "sysinfo",
  "tar",
  "tauri",
@@ -4969,6 +4968,7 @@ dependencies = [
  "tokio-postgres-rustls",
  "tokio-tungstenite",
  "uuid",
+ "vte",
  "webkit2gtk",
  "webpki-roots",
  "zeroize",
@@ -7034,15 +7034,6 @@ dependencies = [
  "unicode-bidi",
  "unicode-normalization",
  "unicode-properties",
-]
-
-[[package]]
-name = "strip-ansi-escapes"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2a8f8038e7e7969abb3f1b7c2a811225e9296da208539e0f79c5251d6cac0025"
-dependencies = [
- "vte",
 ]
 
 [[package]]
