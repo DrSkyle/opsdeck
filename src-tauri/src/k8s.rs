@@ -181,8 +181,54 @@ pub fn terminal_kubeconfig() -> Option<String> {
 }
 
 fn read_yaml(path: &Path) -> Result<Value, String> {
+    let stamp = crate::store::stamp(path);
+    if stamp.is_some() {
+        let cache = CONFIGS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, _, cfg)) = cache.iter().find(|(p, s, _)| p == path && *s == stamp) {
+            return Ok(cfg.clone());
+        }
+    }
     let raw = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    serde_yaml_ng::from_str(&raw).map_err(|e| format!("{}: {e}", path.display()))
+    let cfg: Value = serde_yaml_ng::from_str(&raw).map_err(|e| format!("{}: {e}", path.display()))?;
+    #[cfg(test)]
+    count_parse(path);
+    if let Some(stamp) = stamp.filter(|(size, _)| *size <= MAX_CACHED_SIZE) {
+        let mut cache = CONFIGS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if cache.len() >= MAX_CACHED_CONFIGS {
+            cache.clear();
+        }
+        cache.push((path.to_path_buf(), Some(stamp), cfg.clone()));
+    }
+    Ok(cfg)
+}
+
+/// Parsed kubeconfigs by path. Opening the Kubernetes section used to re-read and re-parse every
+/// file from ~/.kube, the store and the configured folders on each refresh; a file whose size or
+/// modification time changed is read again, an unchanged one is cloned from here.
+static CONFIGS: std::sync::Mutex<Vec<(PathBuf, crate::store::Stamp, Value)>> =
+    std::sync::Mutex::new(Vec::new());
+const MAX_CACHED_CONFIGS: usize = 64;
+/// A folder may list large manifests too; kubeconfigs are small, so only those are kept in memory.
+const MAX_CACHED_SIZE: u64 = 256 * 1024;
+
+#[cfg(test)]
+static PARSES: std::sync::Mutex<Vec<(PathBuf, usize)>> = std::sync::Mutex::new(Vec::new());
+
+/// How many times this exact file went through the YAML parser; other tests use other paths, so the
+/// count stays exact while tests run in parallel.
+#[cfg(test)]
+fn parses(path: &Path) -> usize {
+    let all = PARSES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    all.iter().find(|(p, _)| p == path).map_or(0, |(_, n)| *n)
+}
+
+#[cfg(test)]
+fn count_parse(path: &Path) {
+    let mut all = PARSES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match all.iter_mut().find(|(p, _)| p == path) {
+        Some((_, n)) => *n += 1,
+        None => all.push((path.to_path_buf(), 1)),
+    }
 }
 
 fn named<'a>(cfg: &'a Value, list: &str, name: &str) -> Option<&'a Value> {
@@ -1690,6 +1736,23 @@ contexts:
         assert_eq!(list[1].namespace, "default", "no namespace → default");
         assert!(!list[1].current);
         assert_eq!(prod.label, "config");
+    }
+
+    /// Opening the section used to re-read and re-parse every kubeconfig on each refresh; an
+    /// unchanged file must come from the cache, an edited one must be read again.
+    #[test]
+    fn an_unchanged_kubeconfig_is_parsed_once() {
+        let t = Tmp::new("yaml-cache");
+        assert_eq!(contexts_of(vec![(t.0.clone(), "opsdeck")]).len(), 3);
+        assert_eq!(parses(&t.0), 1, "the first read parses the file once");
+        assert_eq!(contexts_of(vec![(t.0.clone(), "opsdeck")]).len(), 3);
+        assert_eq!(parses(&t.0), 1, "a refresh without changes must not parse it again");
+
+        fs::write(&t.0, "apiVersion: v1\nkind: Config\ncontexts:\n- name: only\n  context: { cluster: c, user: u }\nclusters: []\n").unwrap();
+        let list = contexts_of(vec![(t.0.clone(), "opsdeck")]);
+        assert_eq!(list.len(), 1, "an edited kubeconfig is read again");
+        assert_eq!(list[0].context, "only");
+        assert_eq!(parses(&t.0), 2);
     }
 
     #[test]

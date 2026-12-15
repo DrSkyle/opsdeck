@@ -34,6 +34,15 @@ pub fn load_main_json<T: DeserializeOwned>(name: &str) -> Option<T> {
     serde_json::from_str(&raw).ok()
 }
 
+/// Size and modification time of a file: enough to tell a changed file from the same one without
+/// reading it. `None` when the file is missing or its metadata is unavailable.
+pub type Stamp = Option<(u64, Option<std::time::SystemTime>)>;
+
+pub fn stamp(path: &Path) -> Stamp {
+    let meta = fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()))
+}
+
 /// Previous copy of a config file: save_json renames the old file here before putting the new one in
 /// place, so an interrupted write can never leave the app without its settings.
 fn sibling(path: &Path, suffix: &str) -> PathBuf {
