@@ -90,23 +90,26 @@ pub fn clean_path_buf(p: PathBuf) -> PathBuf {
 /// Writes atomically and keeps the previous version next to it: `fs::write` truncates first, so an
 /// app killed mid-write (an update, a reboot) used to leave an empty file — and settings were gone.
 pub fn save_json<T: Serialize>(name: &str, value: &T) -> Result<(), String> {
-    write_json(name, &serde_json::to_string_pretty(value).map_err(err)?)
+    write_json(name, &serde_json::to_string_pretty(value).map_err(err)?, true)
 }
 
-/// Для машинных файлов, которые никто не читает глазами (история алертов): без отступов — вчетверо
-/// меньше байт на запись и на разбор.
+/// Для машинных файлов, которые никто не читает глазами (история алертов и чатов): без отступов —
+/// вчетверо меньше байт на запись и на разбор. Без `fsync`: при отключении питания теряется только
+/// последняя запись, а неполного файла не будет — старая копия и атомарная замена остаются.
 pub fn save_json_compact<T: Serialize>(name: &str, value: &T) -> Result<(), String> {
-    write_json(name, &serde_json::to_string(value).map_err(err)?)
+    write_json(name, &serde_json::to_string(value).map_err(err)?, false)
 }
 
-fn write_json(name: &str, data: &str) -> Result<(), String> {
+fn write_json(name: &str, data: &str, durable: bool) -> Result<(), String> {
     let path = config_dir()?.join(name);
     let tmp = sibling(&path, "tmp");
     {
         use std::io::Write;
         let mut f = fs::File::create(&tmp).map_err(err)?;
         f.write_all(data.as_bytes()).map_err(err)?;
-        f.sync_all().map_err(err)?;
+        if durable {
+            f.sync_all().map_err(err)?;
+        }
     }
     restrict(&tmp, 0o600)?;
     if path.exists() {
@@ -276,6 +279,23 @@ mod tests {
         for bad in ["", "../etc/passwd", "a b", "a/b", "ид", &"a".repeat(65)] {
             assert!(!valid_id(bad), "{bad}");
         }
+    }
+
+    /// The alert history is written often; it skips `fsync` but keeps the previous copy and the
+    /// atomic replace, so a crash cannot leave a half-written file behind.
+    #[test]
+    fn compact_machine_files_are_still_written_atomically() {
+        let name = "store-test-compact.json";
+        let dir = config_dir().unwrap();
+        for n in [name, &format!("{name}.bak")] {
+            let _ = fs::remove_file(dir.join(n));
+        }
+        save_json_compact(name, &Cfg { path: "/old".into() }).unwrap();
+        save_json_compact(name, &Cfg { path: "/new".into() }).unwrap();
+        assert_eq!(load_json::<Cfg>(name).unwrap().path, "/new");
+        let raw = fs::read_to_string(dir.join(name)).unwrap();
+        assert!(!raw.contains('\n'), "compact: no indentation, got {raw:?}");
+        assert!(dir.join(format!("{name}.bak")).exists(), "the previous version is kept");
     }
 
     #[test]
