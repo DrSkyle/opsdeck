@@ -82,6 +82,7 @@ pub fn run() {
         .manage(k8s::K8sState::default())
         .manage(keepass::KeepassState::default())
         .manage(dbtunnel::TunnelState::default())
+        .manage(db::DbState::default())
         .manage(passbolt::PassboltState::default())
         .manage(ide::IdeState::default())
         .manage(alerts::AlertsState::default())
@@ -419,7 +420,7 @@ mod tests {
         assert_async!(crate::connectors::connectors_list);
         assert_async!(crate::connectors::connector_save, crate::connectors::Connector, Option<String>, Option<String>);
         assert_async!(crate::db::db_list);
-        assert_async!(crate::db::db_save, crate::db::DbProfile, Option<String>);
+        assert_async!(crate::db::db_save, tauri::State<'static, crate::db::DbState>, crate::db::DbProfile, Option<String>);
         assert_async!(crate::ai::ai_remove, AppHandle);
         assert_async!(crate::ai::ai_remove_model, AppHandle, String);
         assert_async!(crate::ai::ai_set_ctx, AppHandle, u32);

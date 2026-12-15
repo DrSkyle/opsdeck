@@ -115,8 +115,27 @@ pub struct AlertsState {
     data: Mutex<Data>,
     /// one writer of alerts.json at a time, see `persist`
     save: Mutex<()>,
+    /// built once: each `reqwest::Client` owns a connection pool, so a client per poll meant a new
+    /// TCP/TLS connection to every source every 15 s
+    http: BuildOnce<reqwest::Client>,
     ingest_stop: Mutex<Option<oneshot::Sender<()>>>,
     poll_stop: Mutex<Option<oneshot::Sender<()>>>,
+}
+
+/// A value built on first use and handed out as clones afterwards.
+#[derive(Default)]
+struct BuildOnce<T>(Mutex<Option<T>>);
+
+impl<T: Clone> BuildOnce<T> {
+    fn get(&self, make: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+        let mut slot = self.0.lock().unwrap();
+        if let Some(value) = slot.as_ref() {
+            return Ok(value.clone());
+        }
+        let value = make()?;
+        *slot = Some(value.clone());
+        Ok(value)
+    }
 }
 
 fn now() -> String {
@@ -426,8 +445,11 @@ fn poll_url(c: &connectors::Connector) -> Option<String> {
     }
 }
 
-fn http_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder().timeout(Duration::from_secs(15)).build().map_err(|e| e.to_string())
+/// One client for every poll and "save and check": a clone shares its connection pool.
+fn http_client(state: &AlertsState) -> Result<reqwest::Client, String> {
+    state
+        .http
+        .get(|| reqwest::Client::builder().timeout(Duration::from_secs(15)).build().map_err(|e| e.to_string()))
 }
 
 // ---------- pull: Zabbix (JSON-RPC API, Zabbix 6.0+) ----------
@@ -856,7 +878,7 @@ fn apply_snapshot(app: &AppHandle, source: &str, mut alerts: Vec<Alert>) {
 async fn poll_once(app: &AppHandle) -> Vec<String> {
     let kp = app.state::<KeepassState>();
     let pb = app.state::<PassboltState>();
-    let client = match http_client() {
+    let client = match http_client(&app.state::<AlertsState>()) {
         Ok(c) => c,
         Err(e) => return vec![e],
     };
@@ -897,7 +919,7 @@ pub async fn alerts_test_source(
     id: String,
 ) -> Result<usize, String> {
     let c = connectors::all()?.into_iter().find(|c| c.id == id).ok_or("коннектор не найден")?;
-    let alerts = fetch_source(&http_client()?, &kp, &pb, &c, keepass::Use::User).await?;
+    let alerts = fetch_source(&http_client(&app.state::<AlertsState>())?, &kp, &pb, &c, keepass::Use::User).await?;
     let n = alerts.len();
     apply_snapshot(&app, &c.name, alerts);
     Ok(n)
@@ -1416,5 +1438,34 @@ mod tests {
         assert!(!is_muted(&cfg, &a("Alertmanager", "Noise")), "a mute is per source");
         assert!(is_muted(&cfg, &a("Alertmanager", "Everywhere")), "empty source mutes in every source");
         assert!(!is_muted(&cfg, &a("Grafana", "Other")));
+    }
+
+    /// Every poll used to build its own HTTP client, and with it a fresh connection pool.
+    #[test]
+    fn the_http_client_is_built_once() {
+        let once: BuildOnce<String> = BuildOnce::default();
+        let mut built = 0;
+        let mut make = || -> Result<String, String> {
+            built += 1;
+            Ok("client".into())
+        };
+        assert_eq!(once.get(&mut make).unwrap(), "client");
+        assert_eq!(once.get(&mut make).unwrap(), "client");
+        assert_eq!(built, 1);
+
+        // a failed build (no TLS backend) must not stick forever
+        let once: BuildOnce<String> = BuildOnce::default();
+        let mut attempts = 0;
+        let mut flaky = || -> Result<String, String> {
+            attempts += 1;
+            if attempts == 1 {
+                Err("no TLS".into())
+            } else {
+                Ok("client".into())
+            }
+        };
+        assert!(once.get(&mut flaky).is_err());
+        assert_eq!(once.get(&mut flaky).unwrap(), "client");
+        assert_eq!(attempts, 2, "the retry built a client");
     }
 }
