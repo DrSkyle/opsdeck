@@ -1,5 +1,6 @@
 import { helpBtn } from "./help-btn";
 import { icon } from "./icons";
+import { newLife } from "./life";
 import { locale, t } from "../i18n";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
@@ -353,6 +354,9 @@ const store = {
 // ---------- view ----------
 
 export function mountK8s(root: HTMLElement) {
+  // the section can be turned off: its watch, log stream, timers and listeners stop with it
+  const life = newLife();
+  let unmounted = false;
   root.classList.add("k8s");
   root.innerHTML = `
     <aside class="k8s-side">
@@ -598,13 +602,13 @@ export function mountK8s(root: HTMLElement) {
   labelPop.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { e.stopPropagation(); closeLabelPick(); }
   });
-  document.addEventListener("pointerdown", (e) => {
+  life.on(document, "pointerdown", (e) => {
     if (!labelPick) return;
     const t = e.target as Node;
     if (labelPop.contains(t) || labelPick.anchor.contains(t)) return;
     closeLabelPick();
   });
-  window.addEventListener("resize", closeLabelPick);
+  life.on(window, "resize", closeLabelPick);
 
   let sortCol = 0, sortDir = 1;
   let selected: string | null = null; // "ns/name"
@@ -1462,7 +1466,7 @@ export function mountK8s(root: HTMLElement) {
   }
   const atCursor = () => items.find((x) => keyOf(x) === cursor);
 
-  window.addEventListener("opsdeck-shortcut", (event) => {
+  life.on(window, "opsdeck-shortcut", (event) => {
     if (root.hidden) return;
     const id = (event as CustomEvent<string>).detail;
     const kinds = () => [...kindList.querySelectorAll<HTMLElement>(".kind-item")];
@@ -1492,7 +1496,7 @@ export function mountK8s(root: HTMLElement) {
     }
   });
 
-  document.addEventListener("keydown", (e) => {
+  life.on<KeyboardEvent>(document, "keydown", (e) => {
     if (root.hidden || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
     // в полях ввода и в терминале стрелки и пробел принадлежат им
     if ((e.target as HTMLElement | null)?.closest("input, textarea, select, .xterm, .cm-editor, dialog")) return;
@@ -2114,7 +2118,7 @@ export function mountK8s(root: HTMLElement) {
       stop();
       view.clear();
       state.textContent = "подключение…";
-      unlisten = [
+      const us = [
         await listen<string[]>(`k8s-log-${id}`, (e) => {
           // метки времени просим всегда — на них держится график; в строках их видно по галочке «время»
           const withTs = q<HTMLInputElement>(".lts").checked;
@@ -2127,6 +2131,9 @@ export function mountK8s(root: HTMLElement) {
         }),
         await listen<string | null>(`k8s-log-end-${id}`, (e) => { state.textContent = e.payload ? `ошибка: ${e.payload}` : "поток завершён"; hist.draw(); }),
       ];
+      // the drawer was closed while the listeners were being registered: they would outlive it
+      if (gone) { us.forEach((u) => u()); return; }
+      unlisten = us;
       try {
         await invoke("k8s_logs_start", { ctx: ref(), id, req: {
           namespace: o.metadata.namespace, pod: o.metadata.name, container: q<HTMLSelectElement>(".lc").value,
@@ -2212,7 +2219,7 @@ export function mountK8s(root: HTMLElement) {
       view.clear();
       state.textContent = "ищу поды…";
       const showContainer = !q<HTMLSelectElement>(".lc").value && containers.length > 1;
-      unlisten = [
+      const us = [
         await listen<{ pod: string; container: string; line: string }[]>(`k8s-log-${id}`, (e) => {
           view.add(e.payload.map((l) => {
             const tag = showContainer ? `${short(l.pod)}/${l.container}` : short(l.pod);
@@ -2229,6 +2236,9 @@ export function mountK8s(root: HTMLElement) {
           podSel.value = pods.includes(cur) ? cur : "";
         }),
       ];
+      // the drawer was closed while the listeners were being registered: they would outlive it
+      if (gone) { us.forEach((u) => u()); return; }
+      unlisten = us;
       try {
         await invoke("k8s_logs_workload_start", { ctx: ref(), id, req: {
           kind: kind.id, namespace: o.metadata.namespace, name: o.metadata.name,
@@ -2413,8 +2423,9 @@ export function mountK8s(root: HTMLElement) {
     } catch (err) { dform.querySelector<HTMLElement>(".form-err")!.textContent = String(err); }
   });
 
-  getCurrentWebview().onDragDropEvent(async (e) => {
-    if (root.hidden) return;
+  let dropOff: UnlistenFn | null = null;
+  void getCurrentWebview().onDragDropEvent(async (e) => {
+    if (unmounted || root.hidden) return;
     root.classList.toggle("dragover", e.payload.type === "over" || e.payload.type === "enter");
     if (e.payload.type !== "drop") return;
     root.classList.remove("dragover");
@@ -2426,6 +2437,9 @@ export function mountK8s(root: HTMLElement) {
       } catch (err) { toast(`${path.split("/").pop()}: ${err}`, "err"); }
     }
     loadContexts();
+  }).then((u) => {
+    if (unmounted) u();
+    else dropOff = u;
   });
 
   // ----- toolbar / timers -----
@@ -2465,14 +2479,14 @@ export function mountK8s(root: HTMLElement) {
   autoCb.onchange = () => { store.set("auto", autoCb.checked ? "1" : "0"); startWatch(); };
 
   // Helm has no watch API: poll it; metrics are sampled by metrics-server every ~15 s anyway
-  setInterval(() => {
+  const helmTimer = setInterval(() => {
     if (!root.hidden && autoCb.checked && !document.hidden && kind.source) refresh();
   }, 30000);
   // only while the view is open: an unreachable cluster shouldn't be hammered in the background
   // nodes: every 5 s (live view); pods: every 15 s
   let metricTick = 0;
-  setInterval(() => { if (!document.hidden && !root.hidden && (kind.id === "nodes" || ++metricTick % 3 === 0)) loadMetrics(); }, 5000);
-  window.addEventListener("view-shown", (e) => {
+  const metricsTimer = setInterval(() => { if (!document.hidden && !root.hidden && (kind.id === "nodes" || ++metricTick % 3 === 0)) loadMetrics(); }, 5000);
+  life.on(window, "view-shown", (e) => {
     // leaving the view: stop the live watch (it resumes on return), no reconnect loop in the background
     if ((e as CustomEvent).detail !== "k8s") { closeLabelPick(); stopWatch(); return; }
     loadContexts();
@@ -2481,7 +2495,7 @@ export function mountK8s(root: HTMLElement) {
     loadMetrics();
   });
 
-  registerProvider(() => {
+  const unregister = registerProvider(() => {
     const go = () => window.dispatchEvent(new CustomEvent("show-view", { detail: "k8s" }));
     const visible = contexts.filter((c) => !prefs.hidden.includes(ctxKey(c)));
     return [
@@ -2491,9 +2505,21 @@ export function mountK8s(root: HTMLElement) {
     ];
   });
 
-  window.addEventListener("settings-changed", () => loadContexts());
+  life.on(window, "settings-changed", () => loadContexts());
 
   renderKinds();
   render();
   loadContexts();
+  return () => {
+    unmounted = true;
+    dropOff?.();
+    dropOff = null;
+    life.dispose();
+    clearInterval(helmTimer);
+    clearInterval(metricsTimer);
+    clearTimeout(filterTimer);
+    closeDrawer(); // the open log stream and its terminal go with the section
+    stopWatch();
+    unregister();
+  };
 }

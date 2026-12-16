@@ -9,6 +9,7 @@ import { icon } from "./icons";
 import { isWindows } from "./themes";
 import { ask, esc } from "./ui";
 import { natCmp } from "./natsort";
+import { newLife } from "./life";
 
 type SshHost = { id: string; name: string; group: string; host: string; user: string };
 type ConfigHost = { alias: string; group: string; hostname: string; user: string };
@@ -45,6 +46,8 @@ export function targets(list: { hosts: SshHost[]; config: ConfigHost[] }): Targe
 }
 
 export function mountMonitor(root: HTMLElement) {
+  // the section can be turned off: then its timer and window listeners go with it
+  const life = newLife();
   root.innerHTML = `
     <div class="page mon">
       <div class="page-head">
@@ -271,8 +274,8 @@ export function mountMonitor(root: HTMLElement) {
       saveChosen();
       draw();
     };
-    document.addEventListener("pointermove", move);
-    document.addEventListener("pointerup", up);
+    life.on(document, "pointermove", move);
+    life.on(document, "pointerup", up);
   });
 
   board.addEventListener("click", async (e) => {
@@ -304,11 +307,12 @@ export function mountMonitor(root: HTMLElement) {
     }
   });
 
-  window.addEventListener("view-shown", async (e) => {
+  life.on(window, "view-shown", async (e) => {
     if ((e as CustomEvent).detail !== "monitor") return;
     await loadTargets();
     refresh();
   });
-  document.addEventListener("visibilitychange", () => { if (!document.hidden && !root.hidden) refresh(); });
+  life.on(document, "visibilitychange", () => { if (!document.hidden && !root.hidden) refresh(); });
   schedule();
+  return () => { life.dispose(); clearInterval(timer); };
 }

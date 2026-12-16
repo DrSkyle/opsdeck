@@ -263,4 +263,5 @@ export function mountYc(root: HTMLElement) {
   };
 
   init();
+  return () => {}; // раздел держит только DOM и разовые запросы: таймер повтора дорисует удалённую панель
 }

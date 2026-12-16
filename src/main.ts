@@ -28,7 +28,9 @@ import { registerProvider } from "./modules/palette";
 import { icon } from "./modules/icons";
 
 // lazy: the module is a separate chunk, imported and mounted on the first open rather than at startup
-type View = { id: string; svg: string; title: string; mount: (el: HTMLElement) => void | Promise<void>; bottom?: boolean; lazy?: boolean };
+// a mount may return a cleanup function: then turning the module off really unmounts the section
+type Cleanup = () => void;
+type View = { id: string; svg: string; title: string; mount: (el: HTMLElement) => void | Cleanup | Promise<void | Cleanup>; bottom?: boolean; lazy?: boolean };
 
 const views: View[] = [
   { id: "terminal", svg: icon("terminal", 20), title: "Терминал + AI", mount: mountTerminal },
@@ -75,6 +77,8 @@ const panes = new Map<string, HTMLElement>();
 const ready = new Set<string>();
 // a lazy view still loading: resolves true when mounted, false if its chunk failed to load
 const loading = new Map<string, Promise<boolean>>();
+// views whose module returned a cleanup: they can be turned off for real and mounted again
+const disposers = new Map<string, Cleanup>();
 
 // ----- modules: which views are on (⊞ menu in the sidebar); off ones are not even mounted -----
 const MODULES_KEY = "opsdeck.modules";
@@ -115,11 +119,20 @@ function ensure(id: string): Promise<boolean> {
   panes.set(id, pane);
   const r = v.mount(pane);
   if (!(r instanceof Promise)) {
+    if (r) disposers.set(id, r);
     ready.add(id);
     return Promise.resolve(true);
   }
   pane.innerHTML = `<p class="muted pad view-loading">загрузка…</p>`;
-  const done = r.then(() => {
+  const done = r.then((clean) => {
+    // turned off while its chunk was loading: keep no dead section, mount it again on next enable
+    if (!isOn(id)) {
+      clean?.();
+      panes.delete(id);
+      pane.remove();
+      return false;
+    }
+    if (clean) disposers.set(id, clean);
     ready.add(id);
     // show() announced the view before its module was there to hear it
     if (!pane.hidden) window.dispatchEvent(new CustomEvent("view-shown", { detail: id }));
@@ -134,13 +147,39 @@ function ensure(id: string): Promise<boolean> {
 }
 const mountAtStart = (id: string) => !views.find((v) => v.id === id)?.lazy;
 
+/**
+ * Turn a section off for real. Modules that returned a cleanup stop their timers and listeners and
+ * the pane is dropped; sections that keep their state (open files, a draft, terminal tabs) return
+ * nothing, stay mounted and only hide, as before.
+ */
+function dispose(id: string) {
+  const pane = panes.get(id);
+  const clean = disposers.get(id);
+  if (!pane || !clean) return;
+  disposers.delete(id);
+  ready.delete(id);
+  panes.delete(id);
+  // queued timers and animation frames check root.hidden: let them see the section as closed
+  pane.hidden = true;
+  try {
+    clean();
+  } catch (e) {
+    logUi("error", `view ${id}: ${e instanceof Error ? e.stack ?? e.message : e}`);
+  }
+  pane.remove();
+}
+
 function setModule(id: string, on: boolean) {
   if (on) enabled.add(id); else enabled.delete(id);
   saveModules();
   const btn = sidebar.querySelector<HTMLElement>(`button[data-view="${id}"]`);
   if (btn) btn.hidden = !on;
   if (on) { if (mountAtStart(id)) ensure(id); }
-  else if (panes.get(id)?.hidden === false) show(firstOn());
+  else {
+    const wasActive = panes.get(id)?.hidden === false;
+    dispose(id);
+    if (wasActive) show(firstOn());
+  }
 }
 
 function show(id: string) {

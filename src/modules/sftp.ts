@@ -298,4 +298,5 @@ export function mountSftp(root: HTMLElement) {
   root.querySelector<HTMLElement>("[data-a=to-a]")!.onclick = () => copy(sides.b, sides.a);
 
   fillHosts().then(() => { load(sides.a); load(sides.b); });
+  return () => {}; // только DOM: слушатели на панели уходят вместе с ней
 }
