@@ -1,6 +1,6 @@
 import { helpBtn } from "./help-btn";
 import { icon } from "./icons";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./ipc";
 import { esc } from "./ui";
 import { uid } from "./winid";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";

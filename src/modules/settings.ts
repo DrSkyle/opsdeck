@@ -1,7 +1,7 @@
 import { appearance, setAppearance, type Appearance } from "./appearance";
 import { helpBtn } from "./help-btn";
 import { langSetting, locale, setLang, t } from "../i18n";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./ipc";
 import { ask, esc, toast } from "./ui";
 import { mountSnippets } from "./snippets";
 import { mountUpdates } from "./updates";
@@ -14,7 +14,7 @@ import { chatHistoryEnabled, forgetChatHistory, setChatHistoryEnabled } from "./
 import { AI_PROVIDERS, aiAgent, setAiAgent } from "./ai-agents";
 import { addThemes, allThemes, currentThemeName, isWindows, parseSchemes, setTheme } from "./themes";
 import { listen } from "@tauri-apps/api/event";
-import { cleanPath } from "./paths";
+import { cleanPath, fmtSize } from "./paths";
 import { bindingFor, bindingLabel, bindingString, bindings, changedBinding, resetBindings, setBinding, SHORTCUTS } from "./keybindings";
 import { isMac } from "./mackeys";
 import { setSidebarMode, sidebarMode, type SidebarMode } from "./sidebar-layout";
@@ -345,7 +345,8 @@ export function mountSettings(root: HTMLElement) {
         </dialog>
       </fieldset>
       <fieldset class="log-field"><legend>Журнал</legend>
-        <details class="settings-explanation"><summary>Справка</summary><p class="muted hint">Ошибки, зависания интерфейса (с командой, которая в этот момент выполнялась), падения и медленные операции пишутся в файл: <code class="log-path">…</code></p></details>
+        <details class="settings-explanation"><summary>Справка</summary><p class="muted hint">Ошибки, зависания интерфейса (с командой, которая в этот момент выполнялась), падения и медленные операции пишутся в файл:</p></details>
+        <p class="muted log-meta">Файл: <code class="log-path">…</code> · <span class="log-size"></span></p>
         <div class="row"><button type="button" class="ghost" data-log="problems">Показать ошибки и зависания</button><button type="button" class="ghost" data-log="all">Весь журнал (хвост)</button><button type="button" class="ghost" data-log="open">Открыть папку</button></div>
         <pre class="log-view" hidden></pre>
       </fieldset>
@@ -554,17 +555,26 @@ export function mountSettings(root: HTMLElement) {
   window.addEventListener("term-font-family", syncFontFamily);
   fillFonts();
   syncFontFamily();
-  invoke<string>("logs_path").then((p) => (root.querySelector(".log-path")!.textContent = p)).catch(() => { });
+  const loadLogInfo = () => invoke<{ path: string; size: number }>("logs_info").then((info) => {
+    root.querySelector(".log-path")!.textContent = info.path;
+    root.querySelector(".log-size")!.textContent = fmtSize(info.size);
+  }).catch(() => {});
+  void loadLogInfo();
   root.querySelector<HTMLElement>(".log-field")!.addEventListener("click", async (e) => {
     const act = (e.target as HTMLElement).closest<HTMLElement>("[data-log]")?.dataset.log;
     if (!act) return;
-    if (act === "open") return void invoke("logs_open").catch((err) => toast(String(err), "err"));
+    if (act === "open") {
+      await invoke("logs_open").catch((err) => toast(String(err), "err"));
+      void loadLogInfo();
+      return;
+    }
     const view = root.querySelector<HTMLElement>(".log-view")!;
     view.hidden = false;
     view.textContent = "загрузка…";
     const text = await invoke<string>("logs_tail", { lines: 300, onlyProblems: act === "problems" }).catch((err) => String(err));
     view.textContent = text || t(act === "problems" ? "Проблем не записано ✓" : "Журнал пуст");
     view.scrollTop = view.scrollHeight;
+    void loadLogInfo();
   });
   const f = (n: keyof Settings) => form.elements.namedItem(n) as HTMLInputElement;
 

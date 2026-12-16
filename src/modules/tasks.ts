@@ -1,7 +1,7 @@
 import { helpBtn } from "./help-btn";
 import { icon } from "./icons";
 import { t as tl, locale } from "../i18n";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./ipc";
 import { ask, esc, toast } from "./ui";
 import { registerProvider } from "./palette";
 import { addDays, openNote, PRIORITY, startReminderCards, taskDialog, ymd, type Task } from "./taskkit";

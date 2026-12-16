@@ -1,6 +1,6 @@
 import { locale, t } from "../i18n";
 import { icon } from "./icons";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./ipc";
 import { ask, esc, toast } from "./ui";
 import { helpBtn } from "./help-btn";
 import { natCmp } from "./natsort";

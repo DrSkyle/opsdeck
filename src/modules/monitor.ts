@@ -3,7 +3,7 @@
  * Each host is probed over ssh by key (never asks for a password) or over a session already open
  * in OpsDeck; the connection is kept for the next refresh. Linux hosts only (/proc).
  */
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./ipc";
 import { helpBtn } from "./help-btn";
 import { icon } from "./icons";
 import { isWindows } from "./themes";

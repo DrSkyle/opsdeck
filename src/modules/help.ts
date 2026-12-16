@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./ipc";
 import { toast } from "./ui";
 import { overlay } from "./ui";
 import { currentLang } from "../i18n";

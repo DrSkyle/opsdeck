@@ -417,16 +417,21 @@ fn notify(app: &AppHandle, news: &[Alert]) {
             .chars()
             .take(240)
             .collect::<String>();
-        let _ = app.notification().builder().title(format!("{icon} {}", a.name)).body(body).show();
+        if let Err(e) = app.notification().builder().title(format!("{icon} {}", a.name)).body(body).show() {
+            log::warn!("alerts: notification: {e}");
+        }
     }
     if shown.len() > 3 {
         let more = (shown.len() - 3).to_string();
-        let _ = app
+        if let Err(e) = app
             .notification()
             .builder()
             .title(crate::i18n::tr("🔔 Ещё {} алертов", &[&more]))
             .body(crate::i18n::tr("Откройте раздел алертов в OpsDeck", &[]))
-            .show();
+            .show()
+        {
+            log::warn!("alerts: summary notification: {e}");
+        }
     }
 }
 
@@ -989,7 +994,9 @@ async fn run_ingest(app: AppHandle, port: u16, stop: oneshot::Receiver<()>) -> R
         .await
         .map_err(|e| format!("порт приёма 127.0.0.1:{port} занят: {e}"))?;
     tauri::async_runtime::spawn(async move {
-        let _ = axum::serve(listener, router).with_graceful_shutdown(async { let _ = stop.await; }).await;
+        if let Err(e) = axum::serve(listener, router).with_graceful_shutdown(async { let _ = stop.await; }).await {
+            log::error!("alerts: ingest server on 127.0.0.1:{port}: {e}");
+        }
     });
     Ok(())
 }
@@ -1003,6 +1010,9 @@ fn start_poll(app: AppHandle, secs: u64, stop: oneshot::Receiver<()>) {
                 _ = &mut stop => break,
                 _ = tick.tick() => {
                     let errors = poll_once(&app).await;
+                    if !errors.is_empty() {
+                        log::warn!("alerts poll: {}", errors.join("; "));
+                    }
                     let _ = app.emit("alerts-poll", errors);
                 }
             }

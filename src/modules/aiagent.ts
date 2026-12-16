@@ -2,7 +2,7 @@
  * Настройки ИИ-агента: что ему можно на каждом хосте и чем ограничены его шаги.
  * Сами расследования запускаются в AI-панели терминала, здесь — только правила и журнал.
  */
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./ipc";
 import { icon } from "./icons";
 import { helpBtn } from "./help-btn";
 import { newLife } from "./life";

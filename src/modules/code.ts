@@ -4,7 +4,7 @@ import { eolOf, toLf, withEol, type Eol } from "./eol";
 import { locale, t } from "../i18n";
 import { helpBtn } from "./help-btn";
 import { icon } from "./icons";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./ipc";
 import { ask, attachZoom, copyText, esc, popupMenu, toast } from "./ui";
 import { registerProvider } from "./palette";
 import { terminalApi } from "./terminal";

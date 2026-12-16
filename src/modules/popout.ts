@@ -3,7 +3,7 @@
  * здесь — только то, что нужно интерфейсу: открыть, узнать список и отправить запрос обратно
  * в главное окно, когда модуль из вынесенного окна просит показать другой раздел.
  */
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./ipc";
 import { emitTo } from "@tauri-apps/api/event";
 import { toast } from "./ui";
 import { t } from "../i18n";

@@ -2,7 +2,7 @@ import { helpBtn } from "./help-btn";
 import { icon } from "./icons";
 import { newLife } from "./life";
 import { locale, t } from "../i18n";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./ipc";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { Terminal } from "@xterm/xterm";

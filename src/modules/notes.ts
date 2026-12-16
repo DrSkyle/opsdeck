@@ -2,7 +2,7 @@ import { eolOf, toLf, withEol, type Eol } from "./eol";
 import { t as i18nT } from "../i18n";
 import { helpBtn } from "./help-btn";
 import { icon } from "./icons";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./ipc";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { listen } from "@tauri-apps/api/event";

@@ -1,6 +1,6 @@
 import { helpBtn } from "./help-btn";
 import { icon } from "./icons";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./ipc";
 import { esc, overlay, toast } from "./ui";
 import { registerProvider } from "./palette";
 import { newLife } from "./life";

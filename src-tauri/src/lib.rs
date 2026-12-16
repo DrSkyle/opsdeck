@@ -129,6 +129,7 @@ pub fn run() {
             diag::logs_open,
             diag::logs_tail,
             diag::logs_path,
+            diag::logs_info,
             pty::pty_record_start,
             pty::pty_record_stop,
             pty::pty_records_open,

@@ -1476,6 +1476,7 @@
  "Учитывать регистр": "Match case",
  "Учётные данные": "Credentials",
  "Фаза": "Phase",
+ "Файл:": "File:",
  "Файл изменён на диске": "File changed on disk",
  "Файл модели .gguf": ".gguf model file",
  "Файл со списком правил": "A file with a list of rules",

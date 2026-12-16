@@ -1,4 +1,5 @@
 import { nextZoom, parseZoom, zoomKey } from "./zoom";
+import { invoke } from "./ipc";
 
 export function esc(s: unknown): string {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -76,13 +77,12 @@ export async function copyText(text: string) {
     await navigator.clipboard.writeText(text);
     return;
   } catch { /* нет доступа из окна — пишем через бэкенд */ }
-  const { invoke } = await import("@tauri-apps/api/core");
   await invoke("clip_write", { text });
 }
 
 /** Write to the app log file (errors shown to the user, uncaught exceptions). */
 export function logUi(level: "error" | "warn" | "info", message: string) {
-  import("@tauri-apps/api/core").then(({ invoke }) => invoke("log_ui", { level, message }).catch(() => {}));
+  import("@tauri-apps/api/core").then(({ invoke: raw }) => raw("log_ui", { level, message }).catch(() => {}));
 }
 
 export function toast(text: string, kind: "ok" | "err" = "ok") {

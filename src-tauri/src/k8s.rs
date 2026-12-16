@@ -1072,6 +1072,7 @@ pub async fn k8s_logs_start(
     if let Some(old) = state.logs.lock().unwrap().insert(id.clone(), tx) {
         let _ = old.send(());
     }
+    let place = format!("{}/{}", req.namespace, req.pod);
 
     tauri::async_runtime::spawn(async move {
         let mut lines = reader.lines();
@@ -1089,7 +1090,10 @@ pub async fn k8s_logs_start(
                         batch.push(l);
                         if batch.len() >= 1000 { let _ = app.emit(&data_event, std::mem::take(&mut batch)); }
                     }
-                    Some(Err(e)) => break Some(e.to_string()),
+                    Some(Err(e)) => {
+                        log::warn!("k8s logs {place}: {e}");
+                        break Some(e.to_string());
+                    }
                     None => break None,
                 },
             }
@@ -1205,6 +1209,7 @@ pub async fn k8s_logs_workload_start(
     let tail = req.tail.unwrap_or(200);
     let timestamps = req.timestamps.unwrap_or(false);
     let only = req.container.filter(|c| !c.is_empty());
+    let what = format!("{}/{}/{}", req.kind, req.namespace, req.name);
     tauri::async_runtime::spawn(async move {
         let active: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<(String, String)>>> = Default::default();
         let mut stream = watcher(pods.clone(), watcher::Config::default().labels(&selector)).default_backoff().boxed();
@@ -1214,7 +1219,14 @@ pub async fn k8s_logs_workload_start(
         loop {
             let ev = tokio::select! {
                 _ = stop.changed() => break,
-                ev = stream.next() => match ev { Some(Ok(ev)) => ev, Some(Err(_)) => continue, None => break },
+                ev = stream.next() => match ev {
+                    Some(Ok(ev)) => ev,
+                    Some(Err(e)) => {
+                        log::warn!("k8s workload logs {what}: pod watch: {e}");
+                        continue;
+                    }
+                    None => break,
+                },
             };
             let (pod, removed) = match ev {
                 watcher::Event::Apply(p) | watcher::Event::InitApply(p) => (p, false),
@@ -1249,18 +1261,26 @@ pub async fn k8s_logs_workload_start(
                     ..Default::default()
                 };
                 let (pods, tx, active, mut stop) = (pods.clone(), line_tx.clone(), active.clone(), stop_rx.clone());
+                let what = what.clone();
                 tauri::async_runtime::spawn(async move {
-                    if let Ok(reader) = pods.log_stream(&key.0, &lp).await {
-                        let mut lines = reader.lines();
-                        loop {
-                            tokio::select! {
-                                _ = stop.changed() => break,
-                                l = lines.next() => match l {
-                                    Some(Ok(line)) => { if tx.send(PodLine { pod: key.0.clone(), container: key.1.clone(), line }).is_err() { break; } }
-                                    _ => break,
-                                },
+                    match pods.log_stream(&key.0, &lp).await {
+                        Ok(reader) => {
+                            let mut lines = reader.lines();
+                            loop {
+                                tokio::select! {
+                                    _ = stop.changed() => break,
+                                    l = lines.next() => match l {
+                                        Some(Ok(line)) => { if tx.send(PodLine { pod: key.0.clone(), container: key.1.clone(), line }).is_err() { break; } }
+                                        Some(Err(e)) => {
+                                            log::warn!("k8s logs {what}: pod {}/{}: {e}", key.0, key.1);
+                                            break;
+                                        }
+                                        None => break,
+                                    },
+                                }
                             }
                         }
+                        Err(e) => log::warn!("k8s logs {what}: pod {}/{}: {e}", key.0, key.1),
                     }
                     // container stopped/restarted: allow a new stream on the next pod update
                     active.lock().unwrap().remove(&key);
@@ -1298,6 +1318,10 @@ pub async fn k8s_watch_start(
         let _ = old.send(());
     }
     let event = format!("k8s-watch-{id}");
+    let what = match &namespace {
+        Some(ns) => format!("{kind} ({ns})"),
+        None => kind.clone(),
+    };
     let ctx_key = (ctx.file.clone(), ctx.context.clone());
     let app_handle = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -1324,6 +1348,7 @@ pub async fn k8s_watch_start(
                         let msg = e.to_string();
                         let denied = ["401", "403", "Unauthorized", "Forbidden", "forbidden"].iter().any(|k| msg.contains(k));
                         if (!listed || denied) && !errored {
+                            log::warn!("k8s watch {what}: {msg}");
                             let _ = app_handle.emit(&event, json!({ "type": "error", "message": msg, "retrying": !denied }));
                         }
                         if !listed {

@@ -326,6 +326,9 @@ pub async fn ai_chat(
         }
         .await;
         app.state::<ChatState>().running.lock().unwrap().remove(&id);
+        if let Err(e) = &result {
+            log::warn!("ai chat {id}: {e}");
+        }
         let _ = app.emit(&format!("ai-chat-done-{id}"), Done { error: result.err(), elapsed_ms: started.elapsed().as_millis() as u64 });
     });
     Ok(())

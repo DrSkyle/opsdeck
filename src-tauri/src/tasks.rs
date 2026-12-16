@@ -470,10 +470,30 @@ pub fn spawn_reminders(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut fired: Vec<String> = store::load_json(FIRED).unwrap_or_default();
         let mut tick = tokio::time::interval(Duration::from_secs(30));
+        let mut last_vault_err: Option<String> = None;
         loop {
             tick.tick().await;
-            let Ok(root) = vault().await else { continue };
-            let Ok(tasks) = tauri::async_runtime::spawn_blocking(move || scan(&root)).await else { continue };
+            let root = match vault().await {
+                Ok(root) => {
+                    last_vault_err = None;
+                    root
+                }
+                Err(e) => {
+                    // no vault configured is a normal state: log once per distinct error, not every 30 s
+                    if last_vault_err.as_deref() != Some(e.as_str()) {
+                        log::warn!("reminders: {e}");
+                        last_vault_err = Some(e);
+                    }
+                    continue;
+                }
+            };
+            let tasks = match tauri::async_runtime::spawn_blocking(move || scan(&root)).await {
+                Ok(tasks) => tasks,
+                Err(e) => {
+                    log::error!("reminders: scanning the vault failed: {e}");
+                    continue;
+                }
+            };
             let now = Local::now().naive_local();
             let today = now.date().format("%Y-%m-%d").to_string();
             let mut changed = false;
@@ -497,7 +517,9 @@ pub fn spawn_reminders(app: AppHandle) {
                     fired.push(k.clone());
                     changed = true;
                 }
-                let _ = app.notification().builder().title(format!("⏰ {}", t.text)).body(format!("{} · {}", tm, t.path.trim_end_matches(".md"))).show();
+                if let Err(e) = app.notification().builder().title(format!("⏰ {}", t.text)).body(format!("{} · {}", tm, t.path.trim_end_matches(".md"))).show() {
+                    log::warn!("reminders: notification: {e}");
+                }
                 let _ = app.emit("task-reminder", Reminder { key: k, task: t.clone() });
             }
             // morning summary
@@ -510,7 +532,9 @@ pub fn spawn_reminders(app: AppHandle) {
                     if overdue > 0 {
                         body.push(crate::i18n::tr("просрочено: {}", &[&overdue.to_string()]));
                     }
-                    let _ = app.notification().builder().title(crate::i18n::tr("📋 Задачи на сегодня: {}", &[&due_today.len().to_string()])).body(body.join("\n")).show();
+                    if let Err(e) = app.notification().builder().title(crate::i18n::tr("📋 Задачи на сегодня: {}", &[&due_today.len().to_string()])).body(body.join("\n")).show() {
+                        log::warn!("reminders: summary notification: {e}");
+                    }
                 }
                 fired.push(digest);
                 changed = true;
@@ -519,7 +543,9 @@ pub fn spawn_reminders(app: AppHandle) {
                 if fired.len() > 1000 {
                     fired.drain(..fired.len() - 1000);
                 }
-                let _ = store::save_json(FIRED, &fired);
+                if let Err(e) = store::save_json(FIRED, &fired) {
+                    log::warn!("reminders: saving {FIRED}: {e}");
+                }
             }
         }
     });

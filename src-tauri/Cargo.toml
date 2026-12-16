@@ -77,6 +77,8 @@ objc2-app-kit = { version = "0.3", features = ["NSView"] }
 objc2-foundation = { version = "0.3", features = ["NSGeometry"] }
 
 [dev-dependencies]
+# мок-приложение для тестов плагина журнала (ротация файлов)
+tauri = { version = "2", features = ["test"] }
 # TOTP codes for the live tests of the Passbolt integration (tests/passbolt)
 hmac = "0.12"
 sha1 = "0.10"

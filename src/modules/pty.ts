@@ -1,5 +1,5 @@
 import { currentTheme } from "./themes";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./ipc";
 import { t } from "../i18n";
 import { listen, EventCallback, UnlistenFn } from "@tauri-apps/api/event";
 import { Terminal } from "@xterm/xterm";

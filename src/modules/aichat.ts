@@ -3,7 +3,7 @@
  * Settings → Local AI). Answers stream in; commands in ``` blocks get «В терминал» (inserted into the
  * active pane without Enter — nothing runs by itself) and «Копировать».
  */
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./ipc";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { ask, esc, toast } from "./ui";
 import { t } from "../i18n";

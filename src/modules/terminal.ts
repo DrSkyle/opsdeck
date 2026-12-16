@@ -1,7 +1,7 @@
 import { helpBtn } from "./help-btn";
 import { icon } from "./icons";
 import { sshTarget as parseSshTarget } from "./sshargs";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./ipc";
 import { listen } from "@tauri-apps/api/event";
 import { Adopt, PtyTerminal, SpawnOpts, termFontSize, termFontStep } from "./pty";
 import { Block, fmtDuration } from "./blocks";

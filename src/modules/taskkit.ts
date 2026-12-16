@@ -1,5 +1,5 @@
 /** Shared bits for notes and the task list: the "new task" dialog, tag parsing, reminder cards. */
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./ipc";
 import { listen } from "@tauri-apps/api/event";
 import { esc, overlay, toast } from "./ui";
 
