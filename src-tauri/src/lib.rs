@@ -182,6 +182,7 @@ pub fn run() {
             k8s::k8s_helm_releases,
             k8s::k8s_helm_release,
             k8s::k8s_argo_action,
+            k8s::k8s_external_secret_sync,
             k8s::k8s_crds,
             k8s::k8s_object_events,
             profile::profiles_list,

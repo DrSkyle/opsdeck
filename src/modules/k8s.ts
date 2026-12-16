@@ -79,7 +79,7 @@ function memBytes(q?: string): number {
 }
 const fmtMem = (b: number) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(1)}Gi` : `${Math.round(b / 1024 ** 2)}Mi`);
 
-type KindDef = { id: string; label: string; group: string; namespaced: boolean; cols: Col[]; source?: "helm" | "history" | "issues" | "checks"; crd?: boolean };
+type KindDef = { id: string; label: string; group: string; namespaced: boolean; cols: Col[]; source?: "helm" | "history" | "issues" | "checks"; crd?: boolean; externalSecretKind?: "ExternalSecret" | "ClusterExternalSecret" | "SecretStore" | "ClusterSecretStore" };
 type CrdInfo = { id: string; group: string; version: string; kind: string; plural: string; namespaced: boolean;
   columns: { name: string; type: string; jsonPath: string }[] };
 
@@ -98,6 +98,56 @@ function crdKind(c: CrdInfo): KindDef {
   }
   cols.push(ageCol);
   return { id: c.id, label: c.kind, group: c.group, namespaced: c.namespaced, cols, crd: true };
+}
+
+
+/** Ready condition shared by the External Secrets Operator resources. */
+function externalSecretReady(o: Obj, kind: string): Obj | undefined {
+  const conditions: Obj[] = o.status?.conditions ?? [];
+  if (kind === "ClusterExternalSecret") {
+    return conditions.find((c) => c.type === "NotReady")
+      ?? conditions.find((c) => c.type === "PartiallyReady")
+      ?? conditions.find((c) => c.type === "Ready")
+      ?? conditions[0];
+  }
+  return conditions.find((c) => c.type === "Ready") ?? conditions[0];
+}
+
+function externalSecretKindDef(c: CrdInfo): KindDef {
+  const condition = (o: Obj) => externalSecretReady(o, c.kind);
+  const state: Col = {
+    h: t("Готовность"),
+    v: (o) => condition(o)?.type === "PartiallyReady" ? t("Частично готово")
+      : condition(o)?.type === "NotReady" ? t("Не готово")
+      : condition(o)?.status === "True" ? t("Готов")
+      : condition(o)?.status === "False" ? t("Ошибка") : t("Неизвестно"),
+    cls: (o) => condition(o)?.type === "PartiallyReady" ? "warn"
+      : condition(o)?.type === "NotReady" || condition(o)?.status === "False" ? "bad"
+      : condition(o)?.status === "True" ? "ok" : "muted"
+  };
+  const cols: Col[] = [name];
+  if (c.namespaced) cols.push(ns);
+  cols.push(
+    state,
+    { h: t("Причина"), v: (o) => condition(o)?.reason ?? "", cls: () => "muted" },
+    { h: t("Сообщение оператора"), v: (o) => condition(o)?.message ?? "", cls: () => "wrap" }
+  );
+  if (c.kind === "ExternalSecret") {
+    cols.push(
+      { h: t("Целевой Secret"), v: (o) => o.spec?.target?.name ?? o.metadata?.name ?? "" },
+      { h: t("Хранилище"), v: (o) => o.spec?.secretStoreRef?.name ? `${o.spec.secretStoreRef.kind ?? "SecretStore"}/${o.spec.secretStoreRef.name}` : "" },
+      { h: t("Последнее обновление"), v: (o) => o.status?.refreshTime ? age(o.status.refreshTime) : "", sort: (o) => -ts(o.status?.refreshTime) }
+    );
+  } else if (c.kind === "ClusterExternalSecret") {
+    cols.push(
+      { h: t("Имя ExternalSecret"), v: (o) => o.spec?.externalSecretName ?? "" },
+      { h: t("Выбранные namespaces"), v: (o) => Array.isArray(o.status?.provisionedNamespaces) ? o.status.provisionedNamespaces.length : "" }
+    );
+  } else {
+    cols.push({ h: t("Провайдер"), v: (o) => Object.keys(o.spec?.provider ?? {})[0] ?? "" });
+  }
+  cols.push(ageCol);
+  return { id: c.id, label: c.kind, group: "External Secrets", namespaced: c.namespaced, cols, crd: true, externalSecretKind: c.kind as KindDef["externalSecretKind"] };
 }
 
 const eventCols: Col[] = [
@@ -474,7 +524,8 @@ export function mountK8s(root: HTMLElement) {
   let contexts: CtxInfo[] = [];
   let ctx: CtxInfo | null = null;
   let crdKinds: KindDef[] = [];
-  const allKinds = () => [...KINDS, ...crdKinds];
+  let externalSecretKinds: KindDef[] = [];
+  const allKinds = () => [...KINDS, ...externalSecretKinds, ...crdKinds];
   // Pods by default (the diagnostics are first in the list, but open only on purpose)
   const PODS = KINDS.find((k) => k.id === "pods")!;
   let kind = KINDS.find((k) => k.id === store.get("kind")) ?? PODS;
@@ -865,12 +916,17 @@ export function mountK8s(root: HTMLElement) {
   async function loadCrds(c: CtxInfo) {
     const list = await invoke<CrdInfo[]>("k8s_crds", { ctx: { file: c.file, context: c.context } }).catch(() => [] as CrdInfo[]);
     if (!ctx || ctxKey(ctx) !== ctxKey(c)) return;
-    // Argo Applications already have a hand-made table
-    crdKinds = list.filter((c) => !(c.group === "argoproj.io" && c.kind === "Application")).map(crdKind);
+    // Argo Applications already have a hand-made table. Give ESO resources a focused view.
+    const esoKinds = new Set(["ExternalSecret", "ClusterExternalSecret", "SecretStore", "ClusterSecretStore"]);
+    externalSecretKinds = list.filter((c) => c.group === "external-secrets.io" && esoKinds.has(c.kind)).map(externalSecretKindDef);
+    crdKinds = list.filter((c) =>
+      !(c.group === "argoproj.io" && c.kind === "Application") &&
+      !(c.group === "external-secrets.io" && esoKinds.has(c.kind))
+    ).map(crdKind);
     const saved = store.get("kind");
-    const restored = saved?.startsWith("crd:") ? crdKinds.find((k) => k.id === saved) : undefined;
+    const restored = saved?.startsWith("crd:") ? [...externalSecretKinds, ...crdKinds].find((k) => k.id === saved) : undefined;
     if (restored) kind = restored;
-    else if (kind.crd && !crdKinds.some((k) => k.id === kind.id)) kind = PODS; // CRD missing in this cluster
+    else if (kind.crd && !allKinds().some((k) => k.id === kind.id)) kind = PODS; // CRD missing in this cluster
     renderKinds();
   }
 
@@ -904,6 +960,18 @@ export function mountK8s(root: HTMLElement) {
       b.textContent = k.label;
       b.onclick = () => selectKind(k);
       kindList.appendChild(b);
+    }
+    if (externalSecretKinds.length) {
+      kindList.insertAdjacentHTML("beforeend", `<div class="side-head small">External Secrets <span class="muted">${externalSecretKinds.length}</span></div>`);
+      for (const k of externalSecretKinds) {
+        const b = document.createElement("button");
+        b.className = "kind-item crd-item";
+        b.classList.toggle("active", k.id === kind.id);
+        b.textContent = k.label;
+        b.title = `${k.label}.external-secrets.io`;
+        b.onclick = () => selectKind(k);
+        kindList.appendChild(b);
+      }
     }
     if (crdKinds.length) {
       kindList.insertAdjacentHTML("beforeend", `<div class="side-head small">Custom resources <span class="muted">${crdKinds.length}</span></div>
@@ -1638,6 +1706,9 @@ export function mountK8s(root: HTMLElement) {
       act("Refresh", () => argo(o, "refresh"));
       act("Sync", () => argo(o, "sync"));
     }
+    if (kind.externalSecretKind === "ExternalSecret" && !ro) {
+      act(t("Синхронизировать сейчас"), () => forceSyncExternalSecret(o), "primary");
+    }
     if (kind.source === "helm") {
       if (!ro) {
         act("Rollback", () => helmRollback(o));
@@ -1950,6 +2021,19 @@ export function mountK8s(root: HTMLElement) {
       res.map((r) => `<tr><td>${esc(r.kind)}</td><td>${esc(r.namespace ?? "")}</td><td>${esc(r.name)}</td><td class="${cls(r.status)}">${esc(r.status ?? "")}</td><td class="${cls(r.health?.status)}">${esc(r.health?.status ?? "")}</td></tr>`).join("")
       || `<tr><td class="muted">Нет данных о ресурсах</td></tr>`
     }</tbody></table></div>`;
+  }
+
+  async function forceSyncExternalSecret(o: Obj) {
+    if (!ctx || kind.externalSecretKind !== "ExternalSecret" || isReadonly()) return;
+    try {
+      await invoke("k8s_external_secret_sync", {
+        ctx: ref(), kind: kind.id, namespace: o.metadata.namespace, name: o.metadata.name
+      });
+      toast(`${t("Синхронизация запущена")}: ${o.metadata.name}`);
+      refresh();
+    } catch (e) {
+      toast(String(e), "err");
+    }
   }
 
   async function argo(o: Obj, action: "refresh" | "sync") {

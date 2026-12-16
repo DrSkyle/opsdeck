@@ -74,6 +74,7 @@ export const HELP_EN: Record<string, { title: string; html: string }> = {
         <li>At the top: namespace, filter, <b>live</b> — live updates, <b>⎈ Terminal</b> — a shell with kubectl/helm/k9s in this context.</li>
         <li>Click a row — a panel at the bottom: <b>Logs</b> (for a deployment — from all pods at once, a colour per pod), <b>Details</b> (links to the owner, node, volumes are clickable), <b>YAML</b> (edit and “Apply”).</li>
         <li>Buttons on the right of the panel: Shell, Port-forward, Scale, Restart, Delete; for Helm — Rollback/Uninstall, for Argo CD — Refresh/Sync.</li>
+        <li><b>External Secrets</b> — a separate group for ExternalSecret, ClusterExternalSecret and SecretStore resources, with Ready state, reason and operator message. ExternalSecret rows have a “Sync now” action that asks External Secrets Operator to refresh the target; it is unavailable in 🔒 read-only contexts. Generated Kubernetes Secret values are never read.</li>
         <li>Pods and nodes have CPU/RAM columns (needs metrics-server).</li>
         <li>A pod stuck in <b>Terminating</b> (its node is offline): Delete explains why and offers <b>Force delete</b>.</li>
       

@@ -2465,5 +2465,19 @@
  "нет совпадений": "no matches",
  "ошибка в выражении": "bad expression",
  "Удалить файлы ({})": "Delete files ({})",
- "Удалить файлы ({}): {}? Корзины нет — вернуть можно только из git.{}": "Delete files ({}): {}? There is no trash — only git can bring them back.{}"
+ "Удалить файлы ({}): {}? Корзины нет — вернуть можно только из git.{}": "Delete files ({}): {}? There is no trash — only git can bring them back.{}",
+ "Готовность": "Ready",
+ "Готов": "Ready",
+ "Ошибка": "Error",
+ "Неизвестно": "Unknown",
+ "Сообщение оператора": "Operator message",
+ "Целевой Secret": "Target Secret",
+ "Последнее обновление": "Last refresh",
+ "Имя ExternalSecret": "ExternalSecret name",
+ "Выбранные namespaces": "Selected namespaces",
+ "Провайдер": "Provider",
+ "Синхронизировать сейчас": "Sync now",
+ "Синхронизация запущена": "Sync started",
+ "Частично готово": "Partially ready",
+ "Не готово": "Not ready"
 }
