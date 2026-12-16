@@ -1520,10 +1520,10 @@ body.popout .popout-btn { display: none; }
 .ai-msg.pending { opacity: .7; }
 .ai-msg.error { border-color: var(--danger); }
 /* Пиксельная ракета, пока локальный ИИ думает: только transform/opacity, без canvas и таймеров.
-   В скрытой панели и в неактивной вкладке чата анимация стоит на паузе. */
-.ai-rocket { display: flex; align-items: center; gap: 10px; min-height: 34px; }
-.ai-rocket-track { position: relative; flex: none; width: 140px; height: 32px; overflow: hidden; border-radius: 4px;
-  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 8%, transparent)); }
+   Летит вертикально вверх по узкой дорожке; в скрытой панели и неактивной вкладке чата анимация на паузе. */
+.ai-rocket { display: flex; align-items: center; gap: 10px; min-height: 112px; }
+.ai-rocket-track { position: relative; flex: none; width: 32px; height: 112px; overflow: hidden; border-radius: 4px;
+  background: linear-gradient(0deg, transparent, color-mix(in srgb, var(--accent) 8%, transparent)); }
 .ai-rocket-ship { position: absolute; left: 0; top: 0; width: 32px; height: 32px; animation: ai-rocket-fly 1.8s steps(18, end) infinite; }
 .ai-rocket-ship .rn, .ai-rocket-ship .rf { fill: var(--accent); }
 .ai-rocket-ship .rb { fill: var(--text); }
@@ -1534,11 +1534,11 @@ body.popout .popout-btn { display: none; }
 .ai-rocket-flame { transform-origin: 8px 9px; animation: ai-flame .28s steps(2, jump-none) infinite; }
 .ai-rocket-text { font-size: 12px; }
 @keyframes ai-rocket-fly {
-  0% { transform: translate(-32px, 2px); }
-  25% { transform: translate(12px, -1px); }
-  50% { transform: translate(56px, 1px); }
-  75% { transform: translate(100px, -2px); }
-  100% { transform: translate(144px, 1px); }
+  0% { transform: translate(0, 112px); }
+  25% { transform: translate(0, 76px); }
+  50% { transform: translate(0, 40px); }
+  75% { transform: translate(0, 4px); }
+  100% { transform: translate(0, -32px); }
 }
 @keyframes ai-flame {
   0%, 100% { transform: scaleY(1); opacity: 1; }
@@ -1556,7 +1556,7 @@ body.popout .popout-btn { display: none; }
 .ai-panel[hidden] .ai-rocket-ship, .ai-panel[hidden] .ai-rocket-flame,
 .ai-chat-log[hidden] .ai-rocket-ship, .ai-chat-log[hidden] .ai-rocket-flame { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) {
-  .ai-rocket-ship { animation: none; transform: translate(56px, 0); }
+  .ai-rocket-ship { animation: none; transform: translate(0, 40px); }
   .ai-rocket-flame { animation: none; }
   .ai-boom { animation-duration: .01s; }
 }

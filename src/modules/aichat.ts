@@ -575,6 +575,7 @@ export class LocalChat {
     const out = this.bubble("assistant", tab);
     out.classList.add("pending");
     out.innerHTML = rocket();
+    tab.log.scrollTop = tab.log.scrollHeight;
     const id = uid("chat");
     let answer = "";
     let started = false;

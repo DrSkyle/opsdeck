@@ -60,6 +60,22 @@ test.describe("local AI in the AI panel (from feedback)", () => {
     const answer = page.locator(".ai-msg.assistant").last();
     await expect(answer.locator(".ai-rocket")).toBeVisible();
     await expect(answer).toHaveClass(/pending/);
+    // ракета летит вертикально вверх: дорожка выше, чем шире, а по мере полёта меняется только Y
+    const flight = await page.evaluate(() => {
+      const ship = document.querySelector(".ai-rocket-ship")!;
+      const track = document.querySelector(".ai-rocket-track")!;
+      const t = track.getBoundingClientRect();
+      const anim = ship.getAnimations()[0];
+      anim.pause();
+      anim.currentTime = 0;
+      const start = ship.getBoundingClientRect();
+      anim.currentTime = 900;
+      const mid = ship.getBoundingClientRect();
+      return { trackW: t.width, trackH: t.height, dx: Math.round(mid.x - start.x), dy: Math.round(mid.y - start.y) };
+    });
+    expect(flight.trackH).toBeGreaterThan(flight.trackW);
+    expect(Math.abs(flight.dx)).toBeLessThanOrEqual(1);
+    expect(flight.dy).toBeLessThan(-20);
     // ответ пошёл: ракета исчезла, была вспышка, текст появляется из неё
     await expect(answer).toHaveClass(/boomed/, { timeout: 4000 });
     await expect(answer.locator(".ai-rocket")).toHaveCount(0);
