@@ -1014,6 +1014,43 @@ async fn merge_patch(state: &K8sState, ctx: &Ctx, what: &str, kind: &str, ns: &s
     .map_err(|e| describe(&e))
 }
 
+
+/// Force an External Secrets Operator refresh without reading the generated Kubernetes Secret.
+fn is_external_secret_resource(kind: &str) -> bool {
+    let Some(rest) = kind.strip_prefix("crd:") else { return false };
+    let parts: Vec<&str> = rest.split('/').collect();
+    let [group, version, plural, resource_kind, namespaced] = parts[..] else { return false };
+    group == "external-secrets.io"
+        && !version.is_empty()
+        && plural == "externalsecrets"
+        && resource_kind == "ExternalSecret"
+        && namespaced == "true"
+}
+
+fn external_secret_force_sync_patch(timestamp: i64) -> Value {
+    json!({ "metadata": { "annotations": { "force-sync": timestamp.to_string() } } })
+}
+
+#[tauri::command]
+pub async fn k8s_external_secret_sync(
+    state: State<'_, K8sState>,
+    ctx: Ctx,
+    kind: String,
+    namespace: String,
+    name: String,
+) -> Result<(), String> {
+    ensure_writable(&ctx)?;
+    if !is_external_secret_resource(&kind) {
+        return Err("force sync is only supported for ExternalSecret resources".into());
+    }
+    if namespace.trim().is_empty() || name.trim().is_empty() {
+        return Err("namespace and name are required".into());
+    }
+    // Milliseconds avoid duplicate annotation values when a user retries within one second.
+    let patch = external_secret_force_sync_patch(chrono::Utc::now().timestamp_millis());
+    merge_patch(&state, &ctx, &format!("force sync ExternalSecret/{name}"), &kind, &namespace, &name, patch).await
+}
+
 /// Same as `kubectl rollout restart`.
 #[tauri::command]
 pub async fn k8s_restart(
@@ -1865,6 +1902,17 @@ contexts:
         // opening one Secret reads it in full: the YAML path uses clean(), not clean_list()
         let one = clean(json!({ "data": { "tls.key": "c2VjcmV0" } }));
         assert_eq!(one["data"]["tls.key"], "c2VjcmV0");
+    }
+
+    #[test]
+    fn external_secret_sync_is_narrowly_scoped() {
+        assert!(is_external_secret_resource("crd:external-secrets.io/v1/externalsecrets/ExternalSecret/true"));
+        assert!(!is_external_secret_resource("crd:external-secrets.io/v1/clusterexternalsecrets/ClusterExternalSecret/false"));
+        assert!(!is_external_secret_resource("crd:example.com/v1/externalsecrets/ExternalSecret/true"));
+        assert!(!is_external_secret_resource("secrets"));
+        let patch = external_secret_force_sync_patch(1_765_000_000_123);
+        assert_eq!(patch["metadata"]["annotations"]["force-sync"], "1765000000123");
+        assert_eq!(patch["metadata"].as_object().unwrap().len(), 1);
     }
 
     #[test]
