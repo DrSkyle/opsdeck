@@ -1,3 +1,4 @@
+import { scalingRows } from "./k8s-scaling";
 import { helpBtn } from "./help-btn";
 import { icon } from "./icons";
 import { newLife } from "./life";
@@ -81,7 +82,7 @@ function memBytes(q?: string): number {
 }
 const fmtMem = (b: number) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(1)}Gi` : `${Math.round(b / 1024 ** 2)}Mi`);
 
-type KindDef = { id: string; label: string; group: string; namespaced: boolean; cols: Col[]; source?: "helm" | "history" | "issues" | "checks"; crd?: boolean; externalSecretKind?: "ExternalSecret" | "ClusterExternalSecret" | "SecretStore" | "ClusterSecretStore" };
+type KindDef = { id: string; label: string; group: string; namespaced: boolean; cols: Col[]; source?: "helm" | "history" | "issues" | "checks" | "scaling"; crd?: boolean; externalSecretKind?: "ExternalSecret" | "ClusterExternalSecret" | "SecretStore" | "ClusterSecretStore" };
 type CrdInfo = { id: string; group: string; version: string; kind: string; plural: string; namespaced: boolean;
   columns: { name: string; type: string; jsonPath: string }[] };
 
@@ -109,10 +110,9 @@ function externalSecretReady(o: Obj, kind: string): Obj | undefined {
   if (kind === "ClusterExternalSecret") {
     return conditions.find((c) => c.type === "NotReady")
       ?? conditions.find((c) => c.type === "PartiallyReady")
-      ?? conditions.find((c) => c.type === "Ready")
-      ?? conditions[0];
+      ?? conditions.find((c) => c.type === "Ready");
   }
-  return conditions.find((c) => c.type === "Ready") ?? conditions[0];
+  return conditions.find((c) => c.type === "Ready");
 }
 
 function externalSecretKindDef(c: CrdInfo): KindDef {
@@ -143,7 +143,7 @@ function externalSecretKindDef(c: CrdInfo): KindDef {
   } else if (c.kind === "ClusterExternalSecret") {
     cols.push(
       { h: t("Имя ExternalSecret"), v: (o) => o.spec?.externalSecretName ?? "" },
-      { h: t("Выбранные namespaces"), v: (o) => Array.isArray(o.status?.provisionedNamespaces) ? o.status.provisionedNamespaces.length : "" }
+      { h: t("Синхронизированные namespaces"), v: (o) => Array.isArray(o.status?.provisionedNamespaces) ? o.status.provisionedNamespaces.length : "" }
     );
   } else {
     cols.push({ h: t("Провайдер"), v: (o) => Object.keys(o.spec?.provider ?? {})[0] ?? "" });
@@ -180,6 +180,11 @@ const checkCols: Col[] = [sevCol, { h: "Область", v: (o) => CAT_LABEL[o.d
 const KINDS: KindDef[] = [
   { id: "issues", label: "Проблемы", group: "Диагностика", namespaced: true, source: "issues", cols: issueCols },
   { id: "checks", label: "Проверки", group: "Диагностика", namespaced: true, source: "checks", cols: checkCols },
+  { id: "scaling", label: "Autoscaling", group: "Диагностика", namespaced: true, source: "scaling", cols: [
+    { h: "Статус", v: o => o.limited ? t("Лимит достигнут") : o.message ? t("Внимание") : o.ready ? t("Готов") : "—",
+      sort: o => o.rank, cls: o => o.message ? "bad" : o.limited ? "warn" : o.ready ? "ok" : "muted" },
+    name, ns, { h: "Ресурсы / лимит", v: o => o.usage, cls: () => "wrap" },
+    { h: "Причина", v: o => o.message, cls: () => "wrap" }, ageCol] },
   { id: "pods", label: "Pods", group: "Workloads", namespaced: true, cols: [
     name, ns,
     { h: "Ready", v: (o) => { const cs = o.status?.containerStatuses ?? []; return `${cs.filter((c: Obj) => c.ready).length}/${o.spec.containers.length}`; } },
@@ -665,7 +670,7 @@ export function mountK8s(root: HTMLElement) {
   let sortCol = 0, sortDir = 1;
   let selected: string | null = null; // "ns/name"
   let loadSeq = 0;
-  let loading = false;
+  let loading = 0;
   let drawerCleanup: (() => void) | null = null;
 
   const ref = (): Ctx => ({ file: ctx!.file, context: ctx!.context });
@@ -827,9 +832,9 @@ export function mountK8s(root: HTMLElement) {
     items = [];
     root.classList.add("loading");
     render();
-    const crds = loadCrds(c);
+    const crds = discovery = loadCrds(c);
     await loadNamespaces(c);
-    if (kind.crd) await crds;
+    if (kind.crd || kind.source === "scaling") await crds;
     if (seq !== loadSeq || !ctx || ctxKey(ctx) !== ctxKey(c)) return;
     usage.clear();
     startWatch();
@@ -918,6 +923,7 @@ export function mountK8s(root: HTMLElement) {
 
   // ----- kinds -----
 
+  let discovery = Promise.resolve();
   async function loadCrds(c: CtxInfo) {
     const list = await invoke<CrdInfo[]>("k8s_crds", { ctx: { file: c.file, context: c.context } }).catch(() => [] as CrdInfo[]);
     if (!ctx || ctxKey(ctx) !== ctxKey(c)) return;
@@ -1041,7 +1047,7 @@ export function mountK8s(root: HTMLElement) {
   async function startWatch() {
     stopWatch();
     if (!ctx) return;
-    if (kind.source || !autoCb.checked) return refresh();
+    if (kind.source || !autoCb.checked) return refresh(true);
     const id = `w${++loadSeq}`;
     nodeLabels = new Map();
     labelsSeq++;
@@ -1092,16 +1098,38 @@ export function mountK8s(root: HTMLElement) {
       .catch((err) => { errBox.hidden = false; errBox.textContent = String(err); root.classList.remove("loading"); render(); });
   }
 
-  async function refresh() {
-    if (!ctx || loading) return;
-    loading = true;
+  async function loadScaling(seq: number) {
+    await discovery;
+    if (seq !== loadSeq) return [];
+    const sources = new Map([["Pod", "pods"], ["HorizontalPodAutoscaler", "horizontalpodautoscalers"], ["Event", "events"]]);
+    for (const k of crdKinds) {
+      if (/^crd:karpenter[.]sh[/]/.test(k.id) && ["NodePool", "NodeClaim"].includes(k.label)
+        || /^crd:keda[.]sh[/]/.test(k.id) && k.label === "ScaledObject") sources.set(k.label, k.id);
+    }
+    const data: Record<string, Obj[]> = {};
+    const errors: Obj[] = [];
+    await Promise.all([...sources].map(async ([type, id]) => {
+      try {
+        data[type] = await invoke<Obj[]>("k8s_list", { ctx: ref(), kind: id,
+          namespace: type === "NodePool" || type === "NodeClaim" ? null : currentNs() || null });
+      } catch (e) {
+        errors.push({ metadata: { name: type }, message: String(e), rank: -1, usage: "" });
+      }
+    }));
+    return [...errors, ...scalingRows(data)];
+  }
+
+  async function refresh(restart = false) {
+    if (!ctx || (loading && !restart)) return;
     const seq = ++loadSeq;
+    loading = seq;
     nodeLabels = new Map();
     labelsSeq++;
     void loadNodeLabels(seq);
     root.classList.add("loading");
     try {
-      const list = kind.source === "helm"
+      const list = kind.source === "scaling" ? await loadScaling(seq)
+        : kind.source === "helm"
         ? await invoke<Obj[]>("k8s_helm_releases", { ctx: ref(), namespace: currentNs() || null })
         : kind.source === "history" ? await loadHistory()
         : kind.source === "issues" || kind.source === "checks" ? await loadDiag(kind.source)
@@ -1119,8 +1147,8 @@ export function mountK8s(root: HTMLElement) {
       setStale(true);
       render();
     } finally {
-      loading = false;
-      root.classList.remove("loading");
+      if (loading === seq) loading = 0;
+      if (seq === loadSeq) root.classList.remove("loading");
     }
   }
 
@@ -1375,6 +1403,7 @@ export function mountK8s(root: HTMLElement) {
     }
     syncPickBar();
     countEl.textContent = ctx ? `${rows.length > PAGE_SIZE ? `${rowOffset + 1}–${rowOffset + visibleRows.length} из ` : ""}${rows.length}${rows.length !== items.length ? ` (всего ${items.length})` : ""}` : "";
+    if (kind.source === "scaling" && ctx) countEl.textContent += " · Pending: " + rows.filter(o => o.metadata.name.startsWith("Pod/")).length;
     prevRows.hidden = rowOffset === 0;
     nextRows.hidden = rowOffset + PAGE_SIZE >= rows.length;
     openPending();
@@ -1628,6 +1657,12 @@ export function mountK8s(root: HTMLElement) {
     const objNs: string = o.metadata.namespace ?? "";
     $(".obj-title").textContent = `${kind.label.replace(/s$/, "")} ${objNs ? objNs + "/" : ""}${o.metadata.name}`;
 
+    if (kind.source === "scaling") {
+      $(".drawer-tabs").innerHTML = "";
+      $(".drawer-actions").innerHTML = "";
+      drawerBody.innerHTML = '<div class="hist-detail"><p>' + esc(o.usage) + '</p><p>' + esc(o.message) + '</p></div>';
+      return;
+    }
     if (kind.source === "issues" || kind.source === "checks") {
       const d: Issue & Finding = o.d;
       $(".obj-title").textContent = `${OBJ_KIND[d.kind] ?? d.kind} ${d.namespace ? d.namespace + "/" : ""}${d.name}`;

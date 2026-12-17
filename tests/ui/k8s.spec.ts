@@ -227,6 +227,23 @@ test.describe("kubernetes", () => {
     await app.called("k8s_shell_config");
   });
 
+  test("Autoscaling reports unassigned pods alongside HPA limits", async ({ page }) => {
+    await page.evaluate(() => {
+      (window as any).__DEMO_OVERRIDES.k8s_list = ({ kind }: any) => {
+        if (kind === "pods") return [{ metadata: { name: "waiting", namespace: "shop" },
+          status: { phase: "Pending", conditions: [{ type: "PodScheduled", status: "False", message: "Insufficient cpu" }] } }];
+        if (kind === "horizontalpodautoscalers") return [{ metadata: { name: "web", namespace: "shop" },
+          spec: { maxReplicas: 5 }, status: { currentReplicas: 5 } }];
+        return [];
+      };
+    });
+    await page.locator(".kind-item[data-kind=scaling]").click();
+    await expect(rows(page)).toHaveCount(2);
+    await expect(rows(page).first()).toContainText("Insufficient cpu");
+    await expect(rows(page).last()).toContainText("Лимит достигнут");
+    await expect(rows(page).last()).toContainText("5 / 5");
+  });
+
   test("External Secrets resources show readiness and support a guarded manual sync", async ({ app, page }) => {
     const externalSecretId = "crd:external-secrets.io/v1/externalsecrets/ExternalSecret/true";
     const clusterExternalSecretId = "crd:external-secrets.io/v1/clusterexternalsecrets/ClusterExternalSecret/false";
@@ -256,7 +273,9 @@ test.describe("kubernetes", () => {
         : a.kind === clusterExternalSecretId ? [clusterExternalSecret] : undefined;
       o.k8s_watch_start = (a: any) => {
         const items = a.kind === externalSecretId ? [externalSecret]
-          : a.kind === clusterExternalSecretId ? [clusterExternalSecret] : [];
+          : a.kind === clusterExternalSecretId ? [clusterExternalSecret]
+          : a.kind.endsWith("/SecretStore/true") ? [{ metadata: { name: "store", namespace: "shop" },
+            status: { conditions: [{ type: "Initialized", status: "True" }] } }] : [];
         setTimeout(() => (window as any).__demoEmit(`k8s-watch-${a.id}`, { type: "reset", items }), 30);
         return null;
       };
@@ -282,6 +301,9 @@ test.describe("kubernetes", () => {
     await page.locator(".kind-list .kind-item", { hasText: /^ClusterExternalSecret$/ }).click();
     await expect(rows(page)).toHaveCount(1);
     await expect(rows(page).first()).toContainText("Частично готово");
+    await expect(page.getByRole("columnheader", { name: "Синхронизированные namespaces" })).toBeVisible();
+    await page.locator(".kind-list .kind-item", { hasText: /^SecretStore$/ }).click();
+    await expect(rows(page).first()).toContainText("Неизвестно");
 
     await ctxItem(page, "prod-eu").click();
     await page.locator(".kind-list .kind-item", { hasText: /^ExternalSecret$/ }).click();

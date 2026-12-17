@@ -78,6 +78,7 @@ const HELP: Record<string, { title: string; html: string }> = {
         <li>Сверху: namespace, фильтр, <b>live</b> — живое обновление, <b>⎈ Терминал</b> — shell с kubectl/helm/k9s в этом контексте.</li>
         <li>Клик по строке — панель снизу: <b>Логи</b> (у деплоймента — со всех подов сразу, цвет на под), <b>Детали</b> (ссылки на владельца, ноду, тома кликабельны), <b>YAML</b> (правка и «Применить»).</li>
         <li>Кнопки справа в панели: Shell, Port-forward, Scale, Restart, Удалить; у Helm — Rollback/Uninstall, у Argo CD — Refresh/Sync.</li>
+        <li>В «Диагностика → Autoscaling» видны поды Pending без назначенной ноды, предупреждения планировщика, реплики HPA и KEDA, ресурсы и лимиты NodePool и состояние NodeClaim. Данные обновляются каждые 30 секунд при включённом live. Пулы и ноды относятся ко всему кластеру. Проценты показывают выделенную ёмкость от лимита пула.</li>
         <li><b>External Secrets</b> — отдельная группа для ExternalSecret, ClusterExternalSecret и SecretStore: состояние Ready, причина и сообщение оператора. У ExternalSecret кнопка «Синхронизировать сейчас» запускает принудительное обновление через External Secrets Operator; в режиме 🔒 действие недоступно. Значения созданных Kubernetes Secret не читаются.</li>
         <li>У подов и нод колонки CPU/RAM (нужен metrics-server).</li>
       
