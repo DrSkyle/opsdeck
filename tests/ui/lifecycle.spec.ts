@@ -67,17 +67,64 @@ test.describe("section lifecycle", () => {
     await expect(page.locator("section.view.web")).toHaveCount(0);
   });
 
-  test("a section that keeps unsaved state is not unmounted", async ({ app, page }) => {
-    // the IDE holds open files and their unsaved edits: turning the module off only hides it
+  test("the IDE unmounts when turned off and restores open tabs with unsaved edits", async ({ app, page }) => {
     await app.view("code");
     const file = "/home/demo/projects/infra/main.tf";
     await page.evaluate((path) => window.dispatchEvent(new CustomEvent("open-in-code", { detail: { path } })), file);
-    await expect(page.locator("section.view .code-tab", { hasText: "main.tf" })).toBeVisible();
+    const tab = page.locator("section.view .code-tab", { hasText: "main.tf" });
+    await expect(tab).toBeVisible();
+    await page.locator("section.view .code-editor .cm-content").click();
+    await page.keyboard.press("Control+End");
+    await page.keyboard.type("\n# unsaved lifecycle edit");
+    await expect(tab).toHaveClass(/dirty/);
+    const readsBefore = (await app.calls("code_read")).length;
 
     await turnOff(page, "code");
-    await expect(page.locator("section.view .code-tab", { hasText: "main.tf" })).toHaveCount(1);
+    await expect(page.locator("section.view.code-view")).toHaveCount(0);
+    await expect(page.locator("section.view .code-tab")).toHaveCount(0);
+
     await turnOn(page, "code");
     await app.view("code");
-    await expect(page.locator("section.view .code-tab", { hasText: "main.tf" })).toBeVisible();
+    const restored = page.locator("section.view .code-tab", { hasText: "main.tf" });
+    await expect(restored).toBeVisible();
+    await expect(restored).toHaveClass(/dirty/);
+    await expect(page.locator("section.view .code-editor .cm-content")).toContainText("# unsaved lifecycle edit");
+    expect((await app.calls("code_read")).length, "the restored tab is not re-read from disk").toBe(readsBefore);
+
+    await page.locator("section.view .code-editor .cm-content").click();
+    await page.keyboard.press("Control+KeyS");
+    expect((await app.called("code_write")).args.text as string).toContain("# unsaved lifecycle edit");
+    await expect(restored).not.toHaveClass(/dirty/);
+  });
+
+  test("notes unmount cleanly and restore the open draft without re-reading it", async ({ app, page }) => {
+    await app.view("notes");
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("open-note", { detail: { path: (window as any).__DEMO_NOTE } })));
+    await expect(page.locator(".note-view")).toContainText("Перезапуск воркера shop");
+    await page.locator("[data-m=edit]").click();
+    const editor = page.locator(".note-editor");
+    await editor.click();
+    await editor.press("End");
+    await editor.pressSequentially("\nнесохранённая правка");
+    await expect(page.locator("section.view.note-dirty")).toHaveCount(1);
+    await expect.poll(() => listeners(page, "ide-open-file")).toBeGreaterThan(0);
+    const readsBefore = (await app.calls("note_read")).length;
+
+    await turnOff(page, "notes");
+    await expect(page.locator("section.view.notes")).toHaveCount(0);
+    await expect.poll(() => listeners(page, "ide-open-file")).toBe(0);
+
+    await turnOn(page, "notes");
+    await app.view("notes");
+    await expect.poll(() => listeners(page, "ide-open-file")).toBe(1);
+    await expect(page.locator(".note-path")).toContainText("Перезапуск воркера");
+    await expect(page.locator(".note-editor")).toBeVisible();
+    await expect(page.locator(".note-editor")).toHaveValue(/несохранённая правка/);
+    await expect(page.locator("section.view.note-dirty")).toHaveCount(1);
+    expect((await app.calls("note_read")).length, "the restored note is not re-read from disk").toBe(readsBefore);
+
+    await page.locator(".note-editor").press("Control+KeyS");
+    expect((await app.called("note_write")).args.content as string).toContain("несохранённая правка");
+    await expect(page.locator("section.view.note-dirty")).toHaveCount(0);
   });
 });
