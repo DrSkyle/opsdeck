@@ -26,8 +26,8 @@ pub struct Settings {
     pub k8s_dirs: Vec<String>,
     /// check GitHub Releases for a newer version at startup
     pub update_auto_check: bool,
-    /// External AI server (Ollama, vLLM, LM Studio…): used instead of the built-in
-    /// local engine when `ai_host` and `ai_model` are both set.
+    /// External AI server is used only when explicitly enabled.
+    pub ai_remote_enabled: bool,
     pub ai_host: String,
     pub ai_port: String,
     pub ai_model: String,
@@ -56,6 +56,7 @@ impl Default for Settings {
             k8s_include_system: false,
             k8s_dirs: Vec::new(),
             update_auto_check: true,
+            ai_remote_enabled: false,
             ai_host: String::new(),
             ai_port: String::new(),
             ai_model: String::new(),

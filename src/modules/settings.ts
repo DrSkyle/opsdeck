@@ -163,7 +163,7 @@ type Settings = {
   keepass_path: string; keepass_keyfile: string; keepass_lock_minutes: number; keepass_keep_open: boolean;
   passbolt_lock_minutes: number; passbolt_keep_open: boolean;
   obsidian_vault: string; winbox_path: string; k8s_include_system: boolean; k8s_dirs: string[]; update_auto_check: boolean;
-  ai_host: string; ai_port: string; ai_model: string;
+  ai_remote_enabled: boolean; ai_host: string; ai_port: string; ai_model: string;
   /** only sent when the user typed a new key; the saved one stays in the OS keyring */
   ai_api_key?: string; ai_key_saved?: boolean;
   /** Windows: shell for new tabs ("" — PowerShell) */
@@ -278,6 +278,7 @@ export function mountSettings(root: HTMLElement) {
         <hr />
           <div class="ai-remote">
             <h4 class="settings-subtitle">Внешний сервер</h4>
+            <label class="check"><input type="checkbox" name="ai_remote_enabled" /> Использовать внешний ИИ-сервер вместо локальной модели</label>
             <p class="muted">Внешний ИИ-сервер (Ollama, vLLM, LM Studio — любой с OpenAI-совместимым /v1)</p>
             <div class="ai-remote-row">
               <label class="ai-remote-host">Адрес <input name="ai_host" spellcheck="false" placeholder="localhost" /></label>
@@ -294,7 +295,7 @@ export function mountSettings(root: HTMLElement) {
               <span class="spacer"></span>
               <button type="button" class="ghost" data-ai-test>Проверить</button>
             </div>
-            <details class="settings-explanation"><summary>Справка</summary><p class="muted hint">Заполнено — запросы идут на этот сервер вместо встроенного движка (кнопка «Проверить» запрашивает список моделей). Адрес может быть и полным URL (http://…). API-ключ хранится в системном хранилище паролей.</p></details>
+            <details class="settings-explanation"><summary>Справка</summary><p class="muted hint">Только при включённой галочке запросы идут на этот сервер вместо встроенного движка. Кнопка «Проверить» запрашивает список моделей. Адрес может быть и полным URL (http://…). API-ключ хранится в системном хранилище паролей.</p></details>
             <p class="muted hint warn ai-remote-warn" hidden></p>
           </div>
         </fieldset>
@@ -700,6 +701,7 @@ export function mountSettings(root: HTMLElement) {
       k8s_include_system: f("k8s_include_system").checked,
       k8s_dirs: [...k8sDirs],
       update_auto_check: f("update_auto_check").checked,
+      ai_remote_enabled: f("ai_remote_enabled").checked,
       ai_host: f("ai_host").value.trim(), ai_port: f("ai_port").value.trim(), ai_model: f("ai_model").value.trim(),
       ai_api_key: f("ai_api_key").value.trim(),
       term_shell: f("term_shell").value,
@@ -716,7 +718,7 @@ export function mountSettings(root: HTMLElement) {
   function remoteWarn() {
     const host = f("ai_host").value.trim(), model = f("ai_model").value.trim();
     const warn = root.querySelector<HTMLElement>(".ai-remote-warn")!;
-    if (!host || !model) { warn.hidden = true; return; }
+    if (!f("ai_remote_enabled").checked || !host || !model) { warn.hidden = true; return; }
     const url = /^https?:\/\//.test(host) ? host : `http://${host}:${f("ai_port").value.trim() || "11434"}`;
     let hostname = host;
     try { hostname = new URL(url).hostname; } catch { /* keep as typed */ }
@@ -728,6 +730,7 @@ export function mountSettings(root: HTMLElement) {
     warn.hidden = false;
   }
   for (const n of ["ai_host", "ai_port", "ai_model"] as const) f(n).addEventListener("input", remoteWarn);
+  f("ai_remote_enabled").addEventListener("change", remoteWarn);
   root.querySelector<HTMLElement>("[data-ai-key-clear]")!.addEventListener("click", async () => {
     if ((await ask("Забыть API-ключ", "Удалить сохранённый ключ внешнего ИИ-сервера из хранилища паролей?", { ok: "Удалить", danger: true })) === null) return;
     await invoke("ai_key_clear").catch(() => { });

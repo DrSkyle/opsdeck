@@ -274,7 +274,7 @@ export class LocalChat {
     const log = document.createElement("div");
     log.className = "ai-chat-log";
     log.hidden = true;
-    log.innerHTML = `<p class="muted ai-chat-hello">Локальный ИИ OpsDeck: спросите про команды, ошибки, конфиги. Ответ генерируется на этом компьютере (или на вашем ИИ-сервере из ⚙ Настройки). Команды из ответа вставляются в терминал кнопкой — сами не выполняются.</p>`;
+    log.innerHTML = `<p class="muted ai-chat-hello">Локальный ИИ OpsDeck: спросите про команды, ошибки, конфиги. Ответ генерируется на этом компьютере (или на внешнем ИИ-сервере, если он включён в ⚙ Настройки). Команды из ответа вставляются в терминал кнопкой — сами не выполняются.</p>`;
     this.logs.appendChild(log);
     const btn = document.createElement("div");
     btn.className = "ai-ctab";
