@@ -2072,6 +2072,7 @@ export function mountK8s(root: HTMLElement) {
         <input class="lf" placeholder="фильтр…" spellcheck="false" />
         <span class="spacer"></span>
         <span class="lstate muted"></span>
+        <button class="ghost" data-l="stream" title="Остановить получение логов">Остановить</button>
         <button class="ghost" data-l="save" title="Сохранить показанные строки в файл">${icon("folderOpen", 14)} В файл</button>
         <button class="ghost" data-l="ai" title="Отправить выделение (или последние 150 строк) в AI-панель">⇢ в AI</button>
         <button class="ghost" data-l="clear">Очистить</button>
@@ -2099,12 +2100,23 @@ export function mountK8s(root: HTMLElement) {
     const ro = new ResizeObserver(safeFit);
     ro.observe(q(".logs-term"));
 
-    const id = `log${Date.now()}`;
+    let id = `log${Date.now()}`;
     let unlisten: UnlistenFn[] = [];
     const state = q(".lstate");
     const view = new LogView(term);
     const hist = mountHist(view, safeFit);
     const stop = () => { invoke("k8s_logs_stop", { id }); unlisten.forEach((u) => u()); unlisten = []; };
+    let streaming = true;
+    let generation = 0;
+    const streamButton = q<HTMLButtonElement>("[data-l=stream]");
+    const pause = () => {
+      streaming = false;
+      generation++;
+      stop();
+      state.textContent = "остановлено";
+      streamButton.textContent = "Продолжить";
+      streamButton.title = "Снова получать логи";
+    };
     let ft = 0;
     q<HTMLInputElement>(".lf").oninput = () => { clearTimeout(ft); ft = window.setTimeout(() => { view.setFilter(q<HTMLInputElement>(".lf").value); hist.draw(); }, 150); };
     q<HTMLInputElement>(".lh").onchange = () => {
@@ -2116,11 +2128,13 @@ export function mountK8s(root: HTMLElement) {
     };
 
     const start = async () => {
+      const current = ++generation;
       stop();
+      const streamId = id = `log${Date.now()}-${current}`;
       view.clear();
       state.textContent = "подключение…";
       const us = [
-        await listen<string[]>(k8sLog(id), (e) => {
+        await listen<string[]>(k8sLog(streamId), (e) => {
           // метки времени просим всегда — на них держится график; в строках их видно по галочке «время»
           const withTs = q<HTMLInputElement>(".lts").checked;
           view.add(e.payload.map((raw) => {
@@ -2130,22 +2144,29 @@ export function mountK8s(root: HTMLElement) {
           state.textContent = "● live";
           hist.schedule();
         }),
-        await listen<string | null>(k8sLogEnd(id), (e) => { state.textContent = e.payload ? `ошибка: ${e.payload}` : "поток завершён"; hist.draw(); }),
+        await listen<string | null>(k8sLogEnd(streamId), (e) => { if (current === generation && streaming) state.textContent = e.payload ? `ошибка: ${e.payload}` : "поток завершён"; hist.draw(); }),
       ];
       // the drawer was closed while the listeners were being registered: they would outlive it
-      if (gone) { us.forEach((u) => u()); return; }
+      if (gone || !streaming || current !== generation) { us.forEach((u) => u()); return; }
       unlisten = us;
       try {
-        await invoke("k8s_logs_start", { ctx: ref(), id, req: {
+        await invoke("k8s_logs_start", { ctx: ref(), id: streamId, req: {
           namespace: o.metadata.namespace, pod: o.metadata.name, container: q<HTMLSelectElement>(".lc").value,
           tail: Number(q<HTMLSelectElement>(".lt").value), previous: q<HTMLInputElement>(".lp").checked,
           timestamps: true } });
       } catch (e) {
-        state.textContent = "";
-        term.write(`\x1b[31m${String(e)}\x1b[0m\n`);
+        if (streaming && current === generation && !gone) {
+          state.textContent = "";
+          term.write(`\x1b[31m${String(e)}\x1b[0m\n`);
+        }
       }
+      if (gone || !streaming || current !== generation) invoke("k8s_logs_stop", { id: streamId });
     };
-    [".lc", ".lt", ".lp", ".lts"].forEach((s) => q(s).addEventListener("change", start));
+    [".lc", ".lt", ".lp", ".lts"].forEach((s) => q(s).addEventListener("change", () => { if (streaming) void start(); }));
+    streamButton.onclick = () => {
+      if (streaming) pause();
+      else { streaming = true; streamButton.textContent = "Остановить"; streamButton.title = "Остановить получение логов"; void start(); }
+    };
     q<HTMLElement>("[data-l=clear]").onclick = () => view.clear();
     q<HTMLElement>("[data-l=ai]").onclick = () => {
       const text = view.tail();
@@ -2179,6 +2200,7 @@ export function mountK8s(root: HTMLElement) {
         <input class="lf" placeholder="фильтр…" spellcheck="false" />
         <span class="spacer"></span>
         <span class="lstate muted"></span>
+        <button class="ghost" data-l="stream" title="Остановить получение логов">Остановить</button>
         <button class="ghost" data-l="save" title="Сохранить показанные строки в файл">${icon("folderOpen", 14)} В файл</button>
         <button class="ghost" data-l="ai" title="Отправить выделение (или последние 150 строк) в AI-панель">⇢ в AI</button>
         <button class="ghost" data-l="clear">Очистить</button>
@@ -2205,7 +2227,7 @@ export function mountK8s(root: HTMLElement) {
     const ro = new ResizeObserver(safeFit);
     ro.observe(q(".logs-term"));
 
-    const id = `wlog${Date.now()}`;
+    let id = `wlog${Date.now()}`;
     const view = new LogView(term);
     const state = q(".lstate"), podSel = q<HTMLSelectElement>(".lpod"), filter = q<HTMLInputElement>(".lf");
     let unlisten: UnlistenFn[] = [];
@@ -2213,22 +2235,35 @@ export function mountK8s(root: HTMLElement) {
     const short = (pod: string) => pod.startsWith(o.metadata.name + "-") ? pod.slice(o.metadata.name.length + 1) : pod;
     let width = 8;
     const stop = () => { invoke("k8s_logs_stop", { id }); unlisten.forEach((u) => u()); unlisten = []; };
+    let streaming = true;
+    let generation = 0;
+    const streamButton = q<HTMLButtonElement>("[data-l=stream]");
+    const pause = () => {
+      streaming = false;
+      generation++;
+      stop();
+      state.textContent = "остановлено";
+      streamButton.textContent = "Продолжить";
+      streamButton.title = "Снова получать логи";
+    };
     const applyFilter = () => view.setFilter(filter.value, podSel.value);
 
     const start = async () => {
+      const current = ++generation;
       stop();
+      const streamId = id = `wlog${Date.now()}-${current}`;
       view.clear();
       state.textContent = "ищу поды…";
       const showContainer = !q<HTMLSelectElement>(".lc").value && containers.length > 1;
       const us = [
-        await listen<{ pod: string; container: string; line: string }[]>(k8sLog(id), (e) => {
+        await listen<{ pod: string; container: string; line: string }[]>(k8sLog(streamId), (e) => {
           view.add(e.payload.map((l) => {
             const tag = showContainer ? `${short(l.pod)}/${l.container}` : short(l.pod);
             width = Math.max(width, tag.length);
             return { pod: l.pod, text: `\x1b[${podColor(l.pod)}m${tag.padEnd(width)}\x1b[0m \x1b[2m│\x1b[0m ${l.line}` };
           }));
         }),
-        await listen<string[]>(k8sLogPods(id), (e) => {
+        await listen<string[]>(k8sLogPods(streamId), (e) => {
           const pods = e.payload;
           state.textContent = pods.length ? `● ${pods.length} ${pods.length === 1 ? "под" : pods.length < 5 ? "пода" : "подов"}` : "подов нет";
           state.title = pods.join("\n") + (pods.length > 40 ? "\n(логи читаются с первых 40)" : "");
@@ -2238,19 +2273,26 @@ export function mountK8s(root: HTMLElement) {
         }),
       ];
       // the drawer was closed while the listeners were being registered: they would outlive it
-      if (gone) { us.forEach((u) => u()); return; }
+      if (gone || !streaming || current !== generation) { us.forEach((u) => u()); return; }
       unlisten = us;
       try {
-        await invoke("k8s_logs_workload_start", { ctx: ref(), id, req: {
+        await invoke("k8s_logs_workload_start", { ctx: ref(), id: streamId, req: {
           kind: kind.id, namespace: o.metadata.namespace, name: o.metadata.name,
           container: q<HTMLSelectElement>(".lc").value || null, tail: Number(q<HTMLSelectElement>(".lt").value),
           timestamps: q<HTMLInputElement>(".lts").checked } });
       } catch (e) {
-        state.textContent = "";
-        term.write(`\x1b[31m${String(e)}\x1b[0m\n`);
+        if (streaming && current === generation && !gone) {
+          state.textContent = "";
+          term.write(`\x1b[31m${String(e)}\x1b[0m\n`);
+        }
       }
+      if (gone || !streaming || current !== generation) invoke("k8s_logs_stop", { id: streamId });
     };
-    [".lc", ".lt", ".lts"].forEach((sel) => q(sel).addEventListener("change", start));
+    [".lc", ".lt", ".lts"].forEach((sel) => q(sel).addEventListener("change", () => { if (streaming) void start(); }));
+    streamButton.onclick = () => {
+      if (streaming) pause();
+      else { streaming = true; streamButton.textContent = "Остановить"; streamButton.title = "Остановить получение логов"; void start(); }
+    };
     podSel.onchange = applyFilter;
     let ft = 0;
     filter.oninput = () => { clearTimeout(ft); ft = window.setTimeout(applyFilter, 150); };
