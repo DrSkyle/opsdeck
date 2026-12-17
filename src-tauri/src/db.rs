@@ -491,6 +491,7 @@ fn ca_bytes(p: &DbProfile) -> Result<Option<Vec<u8>>, String> {
 }
 
 fn tls_config(verify: bool, ca: Option<&[u8]>) -> Result<rustls::ClientConfig, String> {
+    #[expect(deprecated, reason = "ring is the shared TLS provider until all clients migrate to aws-lc together")]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()
@@ -1760,6 +1761,13 @@ async fn mongo_tree(c: &Ctx<'_>, path: &[String]) -> Result<Vec<Node>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn database_tls_configs_build_with_and_without_custom_verifier() {
+        for verify in [true, false] {
+            assert!(tls_config(verify, None).is_ok());
+        }
+    }
 
     #[test]
     fn splits_statements_outside_quotes_and_comments() {
