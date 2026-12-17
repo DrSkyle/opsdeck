@@ -41,6 +41,51 @@ function invokedCommands(): Set<string> {
   return found;
 }
 
+function eventFile(path: string): string {
+  return readFileSync(join(root(path)), "utf8");
+}
+
+// Events cross the IPC boundary as plain strings: `emit("name")` in Rust and `listen("name")` in the
+// web view. One side renaming or writing a typo silently drops the event, so both registries must
+// match and no call site may bypass them with a raw literal.
+function rustEvents() {
+  const src = eventFile("src-tauri/src/events.rs");
+  const constants = [...src.matchAll(/pub const [A-Z0-9_]+: &str = "([^"]+)";/g)].map((m) => m[1]);
+  const templates = [...src.matchAll(/pub fn [a-z0-9_]+\([^)]*\) -> String \{[^}]*format!\("([^"]+)"/g)]
+    .map((m) => m[1].replace(/\{[a-z0-9_]+\}/g, "{}"));
+  return { constants, templates };
+}
+
+function tsEvents() {
+  const src = eventFile("src/modules/events.ts");
+  const constants = [...src.matchAll(/export const [A-Z0-9_]+ = "([^"]+)";/g)].map((m) => m[1]);
+  const templates = [...src.matchAll(/export const [a-zA-Z0-9_]+ = \([^)]*\) => `([^`]+)`;/g)]
+    .map((m) => m[1].replace(/\$\{[^}]+\}/g, "{}"));
+  return { constants, templates };
+}
+
+function rawEventLiterals(): string[] {
+  const found: string[] = [];
+  const rustEmit = /(?:\.emit|Emitter::emit)\s*\(\s*(?:&?[A-Za-z_][\w.]*\s*,\s*)?(?:&\s*)?(?:format!\s*\(\s*)?"/;
+  const tsListen = /\blisten\s*(?:<[^()]*>)?\s*\(\s*["'`]/;
+  const tsEmitTo = /\bemitTo\s*\(\s*[^,()]+,\s*["'`]/;
+  for (const file of files(root("src-tauri/src"), ".rs")) {
+    const lines = readFileSync(file, "utf8").split("\n");
+    lines.forEach((line, i) => {
+      if (!line.trimStart().startsWith("//") && rustEmit.test(line)) found.push(`${file.slice(root("").length)}:${i + 1}`);
+    });
+  }
+  for (const file of files(root("src"), ".ts")) {
+    const lines = readFileSync(file, "utf8").split("\n");
+    lines.forEach((line, i) => {
+      if (!line.trimStart().startsWith("//") && (tsListen.test(line) || tsEmitTo.test(line))) {
+        found.push(`${file.slice(root("").length)}:${i + 1}`);
+      }
+    });
+  }
+  return found;
+}
+
 describe("IPC command contract", () => {
   const commands = rustCommands();
   const registered = registeredCommands();
@@ -61,5 +106,29 @@ describe("IPC command contract", () => {
 
   it("every name in generate_handler! is a #[tauri::command]", () => {
     expect([...registered].filter((name) => !commands.has(name)).sort()).toEqual([]);
+  });
+});
+
+describe("IPC event contract", () => {
+  const rust = rustEvents();
+  const ts = tsEvents();
+
+  it("finds both registries (a broken pattern must not make the check pass)", () => {
+    expect(rust.constants.length).toBeGreaterThanOrEqual(15);
+    expect(rust.templates.length).toBeGreaterThanOrEqual(10);
+    expect(ts.constants.length).toBe(rust.constants.length);
+    expect(ts.templates.length).toBe(rust.templates.length);
+  });
+
+  it("static event names match between Rust and TypeScript", () => {
+    expect([...rust.constants].sort()).toEqual([...ts.constants].sort());
+  });
+
+  it("dynamic event templates match between Rust and TypeScript", () => {
+    expect([...rust.templates].sort()).toEqual([...ts.templates].sort());
+  });
+
+  it("emit, listen and emitTo use the registry instead of raw names", () => {
+    expect(rawEventLiterals()).toEqual([]);
   });
 });

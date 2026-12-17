@@ -23,6 +23,7 @@ window.addEventListener("error", (e) => logUi("error", `JS: ${e.message} @ ${e.f
 window.addEventListener("unhandledrejection", (e) => logUi("error", `Promise: ${e.reason?.stack ?? e.reason}`));
 import { invoke } from "./modules/ipc";
 import { listen } from "@tauri-apps/api/event";
+import { ALERTS_CHANGED, ALERTS_ERROR, POPOUT_ROUTE, TERM_HANDOFF } from "./modules/events";
 import { registerProvider } from "./modules/palette";
 
 import { icon } from "./modules/icons";
@@ -377,7 +378,7 @@ for (const [type, id] of Object.entries(ROUTED)) {
 
 // главное окно: вынесенное попросило показать раздел (и, если дело было в событии, повторить его)
 if (!POP) {
-  listen<Route>("popout-route", (e) => {
+  listen<Route>(POPOUT_ROUTE, (e) => {
     const { view, type, detail } = e.payload;
     if (!views.some((v) => v.id === view)) return;
     show(view);
@@ -433,7 +434,7 @@ sidebar.addEventListener("click", (e) => { if (dragJustEnded) { e.stopPropagatio
 // a module asked for a terminal tab: switch to the terminal view (the tab itself is created there)
 window.addEventListener("open-terminal", () => show("terminal"));
 // другое окно отдаёт нам вкладку: раздел должен быть смонтирован, иначе сессию некому принять
-listen<string>("term-handoff", (e) => { if (e.payload === winLabel() && !panes.has("terminal")) show("terminal"); });
+listen<string>(TERM_HANDOFF, (e) => { if (e.payload === winLabel() && !panes.has("terminal")) show("terminal"); });
 window.addEventListener("show-view", (e) => show((e as CustomEvent<string>).detail));
 // firing-alerts counter on the 🔔 button
 const setAlertBadge = (n: number) => {
@@ -443,7 +444,8 @@ const setAlertBadge = (n: number) => {
   b.classList.toggle("has-badge", n > 0);
 };
 if (!POP) {
-  listen<number>("alerts-changed", (e) => setAlertBadge(e.payload));
+  listen<number>(ALERTS_CHANGED, (e) => setAlertBadge(e.payload));
+  listen<string>(ALERTS_ERROR, (e) => toast(e.payload, "err"));
   invoke<{ firing: number }>("alerts_get", { historyLimit: 0 }).then((v) => setAlertBadge(v.firing)).catch(() => {});
 
   // quiet update check a little after startup (if enabled in settings): дело главного окна

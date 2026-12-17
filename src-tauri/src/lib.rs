@@ -14,6 +14,7 @@ mod sftp;
 mod diag;
 mod editor;
 mod embed;
+mod events;
 mod i18n;
 mod ide;
 mod k8s;
@@ -113,7 +114,7 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 if let Err(e) = alerts::restart(&handle).await {
                     log::error!("alerts: {e}");
-                    let _ = tauri::Emitter::emit(&handle, "alerts-error", e);
+                    let _ = tauri::Emitter::emit(&handle, events::ALERTS_ERROR, e);
                 }
             });
             Ok(())

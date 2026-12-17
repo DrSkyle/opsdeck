@@ -2,6 +2,7 @@
 //! Interactive things (exec, port-forward, a shell bound to a context) run `kubectl` in a
 //! terminal tab with KUBECONFIG pointing at a single-context file from `k8s_shell_config`.
 
+use crate::events;
 use futures::{AsyncBufReadExt, StreamExt};
 use k8s_openapi::api::core::v1::{Pod, Secret};
 use kube::{
@@ -1078,7 +1079,7 @@ pub async fn k8s_logs_start(
         let mut lines = reader.lines();
         let mut batch: Vec<String> = Vec::new();
         let mut tick = tokio::time::interval(Duration::from_millis(100));
-        let data_event = format!("k8s-log-{id}");
+        let data_event = events::k8s_log(&id);
         let error = loop {
             tokio::select! {
                 _ = &mut rx => break None,
@@ -1101,7 +1102,7 @@ pub async fn k8s_logs_start(
         if !batch.is_empty() {
             let _ = app.emit(&data_event, batch);
         }
-        let _ = app.emit(&format!("k8s-log-end-{id}"), error);
+        let _ = app.emit(&events::k8s_log_end(&id), error);
     });
     Ok(())
 }
@@ -1186,7 +1187,7 @@ pub async fn k8s_logs_workload_start(
     {
         let app = app.clone();
         let mut stop = stop_rx.clone();
-        let event = format!("k8s-log-{id}");
+        let event = events::k8s_log(&id);
         tauri::async_runtime::spawn(async move {
             let mut batch: Vec<PodLine> = Vec::new();
             let mut tick = tokio::time::interval(Duration::from_millis(150));
@@ -1214,7 +1215,7 @@ pub async fn k8s_logs_workload_start(
         let active: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<(String, String)>>> = Default::default();
         let mut stream = watcher(pods.clone(), watcher::Config::default().labels(&selector)).default_backoff().boxed();
         let mut stop = stop_rx.clone();
-        let pods_event = format!("k8s-log-pods-{id}");
+        let pods_event = events::k8s_log_pods(&id);
         let mut known: std::collections::BTreeSet<String> = Default::default();
         loop {
             let ev = tokio::select! {
@@ -1317,7 +1318,7 @@ pub async fn k8s_watch_start(
     if let Some(old) = state.watches.lock().unwrap().insert(id.clone(), tx) {
         let _ = old.send(());
     }
-    let event = format!("k8s-watch-{id}");
+    let event = events::k8s_watch(&id);
     let what = match &namespace {
         Some(ns) => format!("{kind} ({ns})"),
         None => kind.clone(),

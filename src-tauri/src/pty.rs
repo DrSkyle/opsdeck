@@ -1,6 +1,7 @@
 //! PTY sessions: the terminal tabs and the AI side panel (claude, codex, ...) both run here.
 
 use base64::{engine::general_purpose::STANDARD, Engine};
+use crate::events;
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -379,9 +380,9 @@ pub fn pty_spawn(app: AppHandle, window: tauri::WebviewWindow, state: State<PtyS
                 return;
             }
             if let Some(r) = rec.lock().unwrap().take() {
-                let _ = app.emit(&format!("pty-record-{id}"), r.finish().to_string_lossy().into_owned());
+                let _ = app.emit(&events::pty_record(&id), r.finish().to_string_lossy().into_owned());
             }
-            let _ = app.emit(&format!("pty-exit-{id}"), ());
+            let _ = app.emit(&events::pty_exit(&id), ());
         }
     };
     if cfg!(windows) {
@@ -404,7 +405,7 @@ pub fn pty_spawn(app: AppHandle, window: tauri::WebviewWindow, state: State<PtyS
             std::thread::spawn(move || {
                 emit_chunks(rx, |bytes| {
                     // base64 keeps multi-byte UTF-8 sequences split across reads intact
-                    let _ = app.emit(&format!("pty-data-{id}"), STANDARD.encode(bytes));
+                    let _ = app.emit(&events::pty_data(&id), STANDARD.encode(bytes));
                 });
             })
         };

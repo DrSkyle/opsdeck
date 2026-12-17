@@ -2,6 +2,7 @@ import { helpBtn } from "./help-btn";
 import { icon } from "./icons";
 import { invoke } from "./ipc";
 import { listen } from "@tauri-apps/api/event";
+import { KP_CHANGED, KP_LOCKED, KP_RELOAD_FAILED } from "./events";
 import { esc, overlay, toast } from "./ui";
 import { registerProvider } from "./palette";
 import { newLife } from "./life";
@@ -228,12 +229,12 @@ export function mountKeepass(root: HTMLElement) {
   }
 
   const unlisten = [
-    listen("kp-locked", () => { selected = null; render(); }),
-    listen("kp-changed", () => {
+    listen(KP_LOCKED, () => { selected = null; render(); }),
+    listen(KP_CHANGED, () => {
       toast("База KeePass изменилась — список обновлён");
       if (refresh) refresh(); else render();
     }),
-    listen<string>("kp-reload-failed", (e) => toast(e.payload, "err")),
+    listen<string>(KP_RELOAD_FAILED, (e) => toast(e.payload, "err")),
   ];
   life.on(window, "view-shown", (e) => { if ((e as CustomEvent).detail === "vault") render(); });
   render();

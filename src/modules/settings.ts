@@ -14,6 +14,7 @@ import { chatHistoryEnabled, forgetChatHistory, setChatHistoryEnabled } from "./
 import { AI_PROVIDERS, aiAgent, setAiAgent } from "./ai-agents";
 import { addThemes, allThemes, currentThemeName, isWindows, parseSchemes, setTheme } from "./themes";
 import { listen } from "@tauri-apps/api/event";
+import { AI_FALLBACK, AI_INSTALLED, AI_PROGRESS } from "./events";
 import { cleanPath, fmtSize } from "./paths";
 import { bindingFor, bindingLabel, bindingString, bindings, changedBinding, resetBindings, setBinding, SHORTCUTS } from "./keybindings";
 import { isMac } from "./mackeys";
@@ -136,7 +137,7 @@ function mountAi(el: HTMLElement) {
       }
     } catch (err) { toast(String(err), "err"); }
   });
-  listen<{ stage: string; done: number; total: number; check?: boolean }>("ai-progress", (e) => {
+  listen<{ stage: string; done: number; total: number; check?: boolean }>(AI_PROGRESS, (e) => {
     const p = e.payload;
     const bar = el.querySelector<HTMLElement>(".ai-prog");
     if (bar) { bar.hidden = false; (bar.firstElementChild as HTMLElement).style.width = p.total ? `${(100 * p.done) / p.total}%` : "5%"; }
@@ -145,11 +146,11 @@ function mountAi(el: HTMLElement) {
     const how = p.check ? ` — ${t("проверка контрольной суммы")}` : "";
     if (s) s.textContent = `${what}${how} — ${(p.done / 1048576).toFixed(0)}${p.total ? ` / ${(p.total / 1048576).toFixed(0)}` : ""} ${t("МБ")}`;
   });
-  listen("ai-fallback", () => {
+  listen(AI_FALLBACK, () => {
     toast("Видеокарта недоступна — локальный ИИ работает на процессоре");
     draw();
   });
-  listen<{ ok: boolean; error?: string }>("ai-installed", (e) => {
+  listen<{ ok: boolean; error?: string }>(AI_INSTALLED, (e) => {
     if (e.payload.ok) toast("Локальный ИИ установлен — в терминале Ctrl+Shift+K или кнопка ✦ ИИ");
     else toast(`Локальный ИИ: ${e.payload.error}`, "err");
     draw();

@@ -4,6 +4,7 @@ import { invoke } from "./ipc";
 import { esc } from "./ui";
 import { uid } from "./winid";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
+import { portScan, toolExit, toolLine } from "./events";
 
 const TOOLS: Record<string, { label: string; fields: ("count" | "server" | "record" | "port")[] }> = {
   ping: { label: "ping", fields: ["count"] },
@@ -117,9 +118,9 @@ export function mountNetwork(root: HTMLElement) {
     let held: (() => void)[] | null = [];
     const show = (f: () => void) => (held ? held.push(f) : f());
     const unlisten = [
-      await listen<{ stream: string; text: string }>(`tool-line-${runId}`, (ev) =>
+      await listen<{ stream: string; text: string }>(toolLine(runId), (ev) =>
         show(() => append(ev.payload.text, ev.payload.stream === "err" ? "err" : ""))),
-      await listen<number | null>(`tool-exit-${runId}`, (ev) => show(() => {
+      await listen<number | null>(toolExit(runId), (ev) => show(() => {
         append(`— завершено, код ${ev.payload ?? "прерван"}`, "muted");
         finish();
       })),
@@ -189,7 +190,7 @@ function mountPorts(root: HTMLElement) {
     draw();
     const id = uid("ps");
     let total = 0;
-    const un = await listen<R & { type: string; ip?: string; open?: number; closed?: number; filtered?: number }>(`port-scan-${id}`, (ev) => {
+    const un = await listen<R & { type: string; ip?: string; open?: number; closed?: number; filtered?: number }>(portScan(id), (ev) => {
       const m = ev.payload;
       if (m.type === "result") { results.push(m); state.textContent = `проверено ${results.length} из ${total}…`; draw(); }
       if (m.type === "done") { state.textContent = `${m.ip}: открыто ${m.open}, закрыто ${m.closed}, фильтруется ${m.filtered}`; unlisten?.(); unlisten = null; }

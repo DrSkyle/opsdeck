@@ -6,6 +6,7 @@ import { invoke } from "./ipc";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { listen } from "@tauri-apps/api/event";
+import { IDE_OPEN_FILE } from "./events";
 import { ask, attachZoom, copyText, esc, popupMenu, toast } from "./ui";
 import { registerProvider } from "./palette";
 import { fileIcon, folderIcon } from "./fileicons";
@@ -538,7 +539,7 @@ export function mountNotes(root: HTMLElement) {
       .then(() => toast("Ссылка на заметку вставлена в запрос Claude"), toPanel);
   };
   // Claude asked OpsDeck to open a file (openFile tool)
-  listen<string>("ide-open-file", (e) => {
+  listen<string>(IDE_OPEN_FILE, (e) => {
     const root = vault?.root;
     if (root && e.payload.startsWith(root + "/") && e.payload.endsWith(".md")) {
       window.dispatchEvent(new CustomEvent("show-view", { detail: "notes" }));

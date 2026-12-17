@@ -15,6 +15,7 @@
 //! An empty line or a line that is not indented ends the task's block.
 
 use crate::{
+    events,
     notes::{resolve, vault, walk},
     store::{self, err},
 };
@@ -520,7 +521,7 @@ pub fn spawn_reminders(app: AppHandle) {
                 if let Err(e) = app.notification().builder().title(format!("⏰ {}", t.text)).body(format!("{} · {}", tm, t.path.trim_end_matches(".md"))).show() {
                     log::warn!("reminders: notification: {e}");
                 }
-                let _ = app.emit("task-reminder", Reminder { key: k, task: t.clone() });
+                let _ = app.emit(events::TASK_REMINDER, Reminder { key: k, task: t.clone() });
             }
             // morning summary
             let digest = format!("digest|{today}");

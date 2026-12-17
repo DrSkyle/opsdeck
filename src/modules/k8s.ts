@@ -4,6 +4,7 @@ import { newLife } from "./life";
 import { locale, t } from "../i18n";
 import { invoke } from "./ipc";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
+import { k8sLog, k8sLogEnd, k8sLogPods, k8sWatch } from "./events";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -979,7 +980,7 @@ export function mountK8s(root: HTMLElement) {
     void loadNodeLabels(loadSeq);
     watchId = id;
     root.classList.add("loading");
-    const un = await listen<WatchMsg>(`k8s-watch-${id}`, (e) => {
+    const un = await listen<WatchMsg>(k8sWatch(id), (e) => {
       if (watchId !== id) return;
       const m = e.payload;
       if (m.type === "error") {
@@ -2119,7 +2120,7 @@ export function mountK8s(root: HTMLElement) {
       view.clear();
       state.textContent = "подключение…";
       const us = [
-        await listen<string[]>(`k8s-log-${id}`, (e) => {
+        await listen<string[]>(k8sLog(id), (e) => {
           // метки времени просим всегда — на них держится график; в строках их видно по галочке «время»
           const withTs = q<HTMLInputElement>(".lts").checked;
           view.add(e.payload.map((raw) => {
@@ -2129,7 +2130,7 @@ export function mountK8s(root: HTMLElement) {
           state.textContent = "● live";
           hist.schedule();
         }),
-        await listen<string | null>(`k8s-log-end-${id}`, (e) => { state.textContent = e.payload ? `ошибка: ${e.payload}` : "поток завершён"; hist.draw(); }),
+        await listen<string | null>(k8sLogEnd(id), (e) => { state.textContent = e.payload ? `ошибка: ${e.payload}` : "поток завершён"; hist.draw(); }),
       ];
       // the drawer was closed while the listeners were being registered: they would outlive it
       if (gone) { us.forEach((u) => u()); return; }
@@ -2220,14 +2221,14 @@ export function mountK8s(root: HTMLElement) {
       state.textContent = "ищу поды…";
       const showContainer = !q<HTMLSelectElement>(".lc").value && containers.length > 1;
       const us = [
-        await listen<{ pod: string; container: string; line: string }[]>(`k8s-log-${id}`, (e) => {
+        await listen<{ pod: string; container: string; line: string }[]>(k8sLog(id), (e) => {
           view.add(e.payload.map((l) => {
             const tag = showContainer ? `${short(l.pod)}/${l.container}` : short(l.pod);
             width = Math.max(width, tag.length);
             return { pod: l.pod, text: `\x1b[${podColor(l.pod)}m${tag.padEnd(width)}\x1b[0m \x1b[2m│\x1b[0m ${l.line}` };
           }));
         }),
-        await listen<string[]>(`k8s-log-pods-${id}`, (e) => {
+        await listen<string[]>(k8sLogPods(id), (e) => {
           const pods = e.payload;
           state.textContent = pods.length ? `● ${pods.length} ${pods.length === 1 ? "под" : pods.length < 5 ? "пода" : "подов"}` : "подов нет";
           state.title = pods.join("\n") + (pods.length > 40 ? "\n(логи читаются с первых 40)" : "");

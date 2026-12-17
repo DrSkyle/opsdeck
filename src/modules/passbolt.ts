@@ -2,6 +2,7 @@ import { helpBtn } from "./help-btn";
 import { icon } from "./icons";
 import { invoke } from "./ipc";
 import { listen } from "@tauri-apps/api/event";
+import { PB_LOCKED } from "./events";
 import { esc, overlay, toast } from "./ui";
 import { registerProvider } from "./palette";
 import { newLife } from "./life";
@@ -309,7 +310,7 @@ export function mountPassbolt(root: HTMLElement) {
     };
   }
 
-  const locked = listen<string | null>("pb-locked", (e) => {
+  const locked = listen<string | null>(PB_LOCKED, (e) => {
     selected = null;
     if (e.payload) toast(e.payload, "err");
     render();

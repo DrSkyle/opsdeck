@@ -3,6 +3,7 @@ import { icon } from "./icons";
 import { sshTarget as parseSshTarget } from "./sshargs";
 import { invoke } from "./ipc";
 import { listen } from "@tauri-apps/api/event";
+import { IDE_STATUS, ptyRecord, TERM_HANDOFF } from "./events";
 import { Adopt, PtyTerminal, SpawnOpts, termFontSize, termFontStep } from "./pty";
 import { Block, fmtDuration } from "./blocks";
 import { pickSshHost } from "./hostpick";
@@ -301,7 +302,7 @@ export function mountTerminal(root: HTMLElement) {
       bar.querySelector(".reconnect-text")!.textContent = pane.spawn.program ? `${t("Соединение закрыто")}: ${[pane.spawn.program, ...(pane.spawn.args ?? [])].join(" ").slice(0, 80)}` : t("Сессия завершена");
       bar.hidden = false;
     };
-    pty.listen<string>(`pty-record-${pty.id}`, (e) => {
+    pty.listen<string>(ptyRecord(pty.id), (e) => {
       if (!pane.recording) return;
       pane.recording = undefined;
       toast(`Сессия завершилась, запись сохранена: ${e.payload}`);
@@ -602,7 +603,7 @@ export function mountTerminal(root: HTMLElement) {
   }
   // окно только что открылось — вкладка уже ждёт; открытое заранее узнаёт о ней из события
   takeHandoff();
-  listen<string>("term-handoff", (e) => { if (e.payload === winLabel()) takeHandoff(); });
+  listen<string>(TERM_HANDOFF, (e) => { if (e.payload === winLabel()) takeHandoff(); });
 
   // ----- tabs -----
 
@@ -1011,7 +1012,7 @@ export function mountTerminal(root: HTMLElement) {
     ideEl.textContent = n ? "◆ Claude IDE" : "";
     ideEl.title = n ? "Claude Code подключён к OpsDeck: видит выделение в заметках, @-упоминания" : "";
   };
-  listen<number>("ide-status", (e) => setIde(e.payload));
+  listen<number>(IDE_STATUS, (e) => setIde(e.payload));
   invoke<{ clients: number }>("ide_status").then((s) => setIde(s.clients)).catch(() => {});
 
   // ----- wiring -----

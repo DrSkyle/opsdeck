@@ -5,6 +5,7 @@
 //! Used to turn a request in plain words into a shell command, with the user's notes as context.
 
 use crate::{
+    events,
     process,
     settings::{self, Settings},
     store,
@@ -541,12 +542,12 @@ pub async fn ai_remove_model(app: AppHandle, id: String) -> Result<(), String> {
 }
 
 fn progress(app: &AppHandle, stage: &str, done: u64, total: u64) {
-    let _ = app.emit("ai-progress", serde_json::json!({ "stage": stage, "done": done, "total": total }));
+    let _ = app.emit(events::AI_PROGRESS, serde_json::json!({ "stage": stage, "done": done, "total": total }));
 }
 
 /// Проверка контрольной суммы уже скачанного файла: прогресс тот же, но интерфейс пишет «проверка».
 fn progress_check(app: &AppHandle, stage: &str, done: u64, total: u64) {
-    let _ = app.emit("ai-progress", serde_json::json!({ "stage": stage, "done": done, "total": total, "check": true }));
+    let _ = app.emit(events::AI_PROGRESS, serde_json::json!({ "stage": stage, "done": done, "total": total, "check": true }));
 }
 
 /// Сколько соединений открывать и с какого размера файла это вообще имеет смысл.
@@ -950,11 +951,11 @@ pub fn ai_install(app: AppHandle, state: tauri::State<AiState>) -> Result<(), St
         match res {
             Ok(()) => {
                 log::info!("ai: engine {ENGINE_TAG}{} and model installed", if use_gpu() { " (vulkan)" } else { "" });
-                let _ = app2.emit("ai-installed", serde_json::json!({ "ok": true }));
+                let _ = app2.emit(events::AI_INSTALLED, serde_json::json!({ "ok": true }));
             }
             Err(e) => {
                 log::warn!("ai install: {e}");
-                let _ = app2.emit("ai-installed", serde_json::json!({ "ok": false, "error": e }));
+                let _ = app2.emit(events::AI_INSTALLED, serde_json::json!({ "ok": false, "error": e }));
             }
         }
     });
@@ -1025,7 +1026,7 @@ pub(crate) async fn ensure_server(app: &AppHandle) -> Result<u16, String> {
             let port = launch(app, &cpu_bin, &model, Device::Cpu).await.map_err(|e| {
                 format!("видеокарта недоступна, а на процессоре модель тоже не запустилась ({e}) — выберите «Процессор» в ⚙ → Локальный ИИ и нажмите «Установить»")
             })?;
-            let _ = app.emit("ai-fallback", ());
+            let _ = app.emit(events::AI_FALLBACK, ());
             Ok(port)
         }
     }

@@ -5,6 +5,7 @@
  */
 import { invoke } from "./ipc";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { aiChat, aiChatDone } from "./events";
 import { ask, esc, toast } from "./ui";
 import { t } from "../i18n";
 import { uid } from "./winid";
@@ -478,8 +479,8 @@ export class LocalChat {
       const finish = (un: UnlistenFn[]) => { un.forEach((u) => u()); this.busy = null; };
       (async () => {
         const un: UnlistenFn[] = [
-          await listen<{ text: string }>(`ai-chat-${id}`, (e) => { answer += e.payload.text; }),
-          await listen<{ error: string | null }>(`ai-chat-done-${id}`, (e) => {
+          await listen<{ text: string }>(aiChat(id), (e) => { answer += e.payload.text; }),
+          await listen<{ error: string | null }>(aiChatDone(id), (e) => {
             finish(un);
             if (e.payload.error) reject(new Error(e.payload.error));
             else resolve(answer);
@@ -589,12 +590,12 @@ export class LocalChat {
       boomTimer = window.setTimeout(() => { boomTimer = 0; show(); }, 260);
     };
     const un = [
-      await listen<{ text: string }>(`ai-chat-${id}`, (e) => {
+      await listen<{ text: string }>(aiChat(id), (e) => {
         answer += e.payload.text;
         if (!started) { started = true; burst(); }
         else if (!boomTimer) show();
       }),
-      await listen<{ error: string | null; elapsed_ms: number }>(`ai-chat-done-${id}`, (e) => {
+      await listen<{ error: string | null; elapsed_ms: number }>(aiChatDone(id), (e) => {
         out.classList.remove("pending");
         if (e.payload.error) {
           if (boomTimer) { clearTimeout(boomTimer); boomTimer = 0; }

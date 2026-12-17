@@ -9,6 +9,7 @@
 
 use crate::{
     connectors,
+    events,
     keepass::{self, KeepassState},
     passbolt::PassboltState,
     store,
@@ -288,7 +289,7 @@ fn persist(state: &AlertsState) {
 }
 
 fn emit_changed(app: &AppHandle, count: usize) {
-    if let Err(e) = app.emit("alerts-changed", count) {
+    if let Err(e) = app.emit(events::ALERTS_CHANGED, count) {
         log::warn!("alerts: alerts-changed event: {e}");
     }
 }
@@ -1013,7 +1014,7 @@ fn start_poll(app: AppHandle, secs: u64, stop: oneshot::Receiver<()>) {
                     if !errors.is_empty() {
                         log::warn!("alerts poll: {}", errors.join("; "));
                     }
-                    let _ = app.emit("alerts-poll", errors);
+                    let _ = app.emit(events::ALERTS_POLL, errors);
                 }
             }
         }

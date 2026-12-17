@@ -5,7 +5,7 @@
 
 use crate::{
     ai::{self, AiProvider},
-    kb, settings,
+    events, kb, settings,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -270,7 +270,7 @@ pub async fn ai_chat(
     let local = matches!(provider, AiProvider::Local);
     tauri::async_runtime::spawn(async move {
         let started = Instant::now();
-        let ev = format!("ai-chat-{id}");
+        let ev = events::ai_chat(&id);
         let result: Result<(), String> = async {
             let mut resp = tokio::select! {
                 r = req.send() => r.map_err(|e| if local { format!("локальный ИИ не ответил: {e}") } else { format!("сервер ИИ не ответил: {e}") })?,
@@ -329,7 +329,7 @@ pub async fn ai_chat(
         if let Err(e) = &result {
             log::warn!("ai chat {id}: {e}");
         }
-        let _ = app.emit(&format!("ai-chat-done-{id}"), Done { error: result.err(), elapsed_ms: started.elapsed().as_millis() as u64 });
+        let _ = app.emit(&events::ai_chat_done(&id), Done { error: result.err(), elapsed_ms: started.elapsed().as_millis() as u64 });
     });
     Ok(())
 }
